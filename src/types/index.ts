@@ -113,7 +113,9 @@ export interface Transaction {
   type: "income" | "expense";
   created_at: string;
   /** 'manual' (digitado no app) | 'open_finance' (importado do banco) */
-  source?: "manual" | "open_finance";
+  source?: "manual" | "open_finance" | "import";
+  /** importação de fatura que criou o lançamento (pra desfazer inteira) */
+  import_batch?: string | null;
   external_id?: string | null;
   bank_account_id?: string | null;
   status?: "posted" | "pending";
@@ -155,7 +157,10 @@ export interface BankConnection {
 export interface BankAccount {
   id: string;
   couple_id: string;
-  connection_id: string;
+  /** null em cartão manual (fatura importada por arquivo) */
+  connection_id: string | null;
+  /** cartão criado pelo dono, sem Open Finance */
+  manual?: boolean;
   external_id: string;
   type: "BANK" | "CREDIT";
   subtype: string | null;

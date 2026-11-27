@@ -5,6 +5,8 @@ import { useSpendControl } from "@/hooks/use-spend-control";
 import { useOpenFinance } from "@/hooks/use-open-finance";
 import { SpendControlView } from "@/components/spend-control/view";
 import { BankConnections } from "@/components/finance/bank-connections";
+import { ManualCardsPanel } from "@/components/finance/invoice-import";
+import type { Transaction } from "@/types";
 import { usePrivateVaultControls } from "@/components/private/vault-context";
 import { PinInput } from "@/components/private/pin-input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,7 +18,13 @@ const headerBtn =
   "sc-glass-lite inline-flex size-10 shrink-0 items-center justify-center rounded-full text-foreground/80 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--sc-neon-glow)] disabled:opacity-40";
 
 /** Bancos conectados (Itaú, PicPay…) dentro de "Contas e faturas". */
-function BankAccountsPanel({ onChanged }: { onChanged: () => Promise<void> }) {
+function BankAccountsPanel({
+  onChanged,
+  transactions,
+}: {
+  onChanged: () => Promise<void>;
+  transactions: Transaction[];
+}) {
   const bank = useOpenFinance();
   return (
     <div className="-mt-6">
@@ -29,6 +37,13 @@ function BankAccountsPanel({ onChanged }: { onChanged: () => Promise<void> }) {
           await Promise.all([bank.refetch(), onChanged()]);
         }}
         onToggleHidden={bank.setAccountHidden}
+      />
+      <ManualCardsPanel
+        accounts={bank.accounts}
+        transactions={transactions}
+        onChanged={async () => {
+          await Promise.all([bank.refetch(), onChanged()]);
+        }}
       />
     </div>
   );
@@ -131,7 +146,7 @@ export function SpendControlPage() {
   return (
     <SpendControlView
       api={api}
-      bankSlot={<BankAccountsPanel onChanged={api.refresh} />}
+      bankSlot={<BankAccountsPanel onChanged={api.refresh} transactions={api.input.transactions} />}
       headerExtra={
         <>
           <ChangePinButton />
