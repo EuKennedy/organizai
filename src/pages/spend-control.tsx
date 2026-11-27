@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { KeyRound, Lock, Loader2 } from "lucide-react";
+import { KeyRound, Lock, LockOpen, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useSpendControl } from "@/hooks/use-spend-control";
 import { useOpenFinance } from "@/hooks/use-open-finance";
@@ -52,7 +52,8 @@ function BankAccountsPanel({
 function LockButton() {
   const vault = usePrivateVaultControls();
   const [busy, setBusy] = useState(false);
-  if (!vault) return null;
+  // PIN desligado: bloquear não adianta (abre sozinho de novo)
+  if (!vault || !vault.pinEnabled) return null;
   return (
     <button
       type="button"
@@ -83,8 +84,29 @@ function ChangePinButton() {
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
+  const [toggling, setToggling] = useState(false);
   if (!vault) return null;
   const ready = pin.length >= 4 && confirm === pin;
+  const enabled = vault.pinEnabled;
+
+  const toggle = async () => {
+    if (toggling) return;
+    if (enabled && !window.confirm("Tirar o PIN? Quem entrar na conta vai ver o Controle de Gastos direto, sem PIN.")) return;
+    setToggling(true);
+    try {
+      await vault.setPinEnabled(!enabled);
+      toast.success(
+        enabled
+          ? "PIN desligado: o Controle de Gastos abre direto pra quem está logado."
+          : "PIN ligado. Os outros aparelhos vão pedir o PIN."
+      );
+      close(false);
+    } catch (err) {
+      toast.error(vaultErrorMessage(err));
+    } finally {
+      setToggling(false);
+    }
+  };
 
   const close = (next: boolean) => {
     setOpen(next);
@@ -111,20 +133,49 @@ function ChangePinButton() {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} aria-label="Trocar PIN" title="Trocar PIN" className={headerBtn}>
-        <KeyRound className="size-4" aria-hidden />
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={enabled ? "PIN do Controle de Gastos" : "PIN desligado"}
+        title={enabled ? "PIN" : "PIN desligado"}
+        className={headerBtn}
+      >
+        {enabled ? <KeyRound className="size-4" aria-hidden /> : <LockOpen className="size-4" aria-hidden />}
       </button>
       <Dialog open={open} onOpenChange={close}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Trocar PIN</DialogTitle>
+            <DialogTitle>PIN do Controle de Gastos</DialogTitle>
             <DialogDescription>
-              De 4 a 8 números. Quem estiver com o Controle aberto em outro aparelho vai precisar do PIN novo.
+              {enabled
+                ? "Só quem sabe o PIN abre o Controle de Gastos. Trocar o PIN fecha o Controle nos outros aparelhos."
+                : "O PIN está desligado: quem estiver logado na conta vê o Controle de Gastos direto."}
             </DialogDescription>
           </DialogHeader>
+          <button
+            type="button"
+            onClick={() => void toggle()}
+            disabled={toggling}
+            className={cn(
+              "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border text-sm font-medium transition-colors disabled:opacity-50",
+              enabled
+                ? "border-border/60 text-muted-foreground hover:text-foreground"
+                : "border-[var(--sc-neon)] bg-[var(--sc-neon-soft)] text-foreground",
+            )}
+          >
+            {toggling ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+            ) : enabled ? (
+              <LockOpen className="size-4" aria-hidden />
+            ) : (
+              <Lock className="size-4" aria-hidden />
+            )}
+            {enabled ? "Tirar o PIN" : "Ligar o PIN de novo"}
+          </button>
+          <p className="text-xs font-medium text-muted-foreground">{enabled ? "Trocar o PIN" : "Definir um PIN novo (fica guardado)"}</p>
           <form onSubmit={submit}>
             <p className="text-xs font-medium text-muted-foreground">Novo PIN</p>
-            <PinInput value={pin} onChange={setPin} label="Novo PIN" autoFocus className="mt-1.5" />
+            <PinInput value={pin} onChange={setPin} label="Novo PIN" className="mt-1.5" />
             <p className="mt-4 text-xs font-medium text-muted-foreground">Repita o PIN</p>
             <PinInput value={confirm} onChange={setConfirm} label="Repita o PIN" className="mt-1.5" />
             {confirm.length >= pin.length && pin.length >= 4 && confirm !== pin && (

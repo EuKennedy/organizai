@@ -6,8 +6,12 @@
 // banco (migration v19/v20) não entregam nenhuma tabela financeira.
 //
 // Ações (POST JSON { action, ... }), todas exigem o JWT do usuário logado:
-//   status                 → { hasPin, unlocked, expiresAt, lockedUntil }
+//   status                 → { hasPin, pinEnabled, unlocked, expiresAt, lockedUntil }
 //   unlock   { pin }       → { token, expiresAt }
+//       - com o PIN desligado (pin_enabled = false), abre sem PIN pra quem
+//         estiver logado na conta do casal
+//   set_pin_enabled { enabled } → liga/desliga o PIN (exige o cofre aberto);
+//       ligar de novo derruba as sessões dos outros aparelhos
 //   set_pin  { pin, code? } → cria/troca o PIN e já abre o cofre
 //       - com o cofre aberto: troca sem código
 //       - sem PIN ainda, ou esqueceu: exige o código de recuperação
@@ -125,12 +129,13 @@ interface VaultRow {
   failed_attempts: number;
   lock_rounds: number;
   locked_until: string | null;
+  pin_enabled: boolean | null;
 }
 
 async function getVault(coupleId: string): Promise<VaultRow | null> {
   const { data } = await admin
     .from("private_vault")
-    .select("couple_id, recovery_hash, pin_hash, pin_salt, failed_attempts, lock_rounds, locked_until")
+    .select("couple_id, recovery_hash, pin_hash, pin_salt, failed_attempts, lock_rounds, locked_until, pin_enabled")
     .eq("couple_id", coupleId)
     .maybeSingle();
   return data as VaultRow | null;
@@ -186,6 +191,7 @@ async function handleStatus(req: Request, caller: Caller) {
     vault?.locked_until && new Date(vault.locked_until).getTime() > Date.now() ? vault.locked_until : null;
   return {
     hasPin: !!vault?.pin_hash,
+    pinEnabled: vault?.pin_enabled !== false,
     unlocked: !!session,
     expiresAt: session?.expires_at ?? null,
     lockedUntil,
@@ -194,6 +200,11 @@ async function handleStatus(req: Request, caller: Caller) {
 
 async function handleUnlock(caller: Caller, body: Record<string, unknown>) {
   const vault = await getVault(caller.coupleId);
+  // PIN desligado pelo dono: quem está logado na conta do casal entra direto.
+  if (vault && vault.pin_enabled === false) {
+    await admin.rpc("private_vault_cleanup");
+    return await openSession(caller.coupleId, cleanLabel(body.label));
+  }
   if (!vault?.pin_hash || !vault.pin_salt) throw new HttpError(412, "NO_PIN");
   assertNotLocked(vault);
   if (!validPin(body.pin)) throw new HttpError(400, "O PIN tem de 4 a 8 números.");
@@ -281,6 +292,33 @@ async function handleLock(req: Request, caller: Caller, all: boolean) {
   return { ok: true };
 }
 
+async function handleSetPinEnabled(req: Request, caller: Caller, body: Record<string, unknown>) {
+  if (typeof body.enabled !== "boolean") throw new HttpError(400, "Diga se o PIN fica ligado ou não.");
+  const session = await currentSession(req, caller.coupleId);
+  if (!session) throw new HttpError(403, "Cofre fechado");
+  const vault = await getVault(caller.coupleId);
+  if (!vault) throw new HttpError(412, "O cofre ainda não foi preparado.");
+  if (body.enabled && !vault.pin_hash) throw new HttpError(412, "NO_PIN");
+
+  const { error } = await admin
+    .from("private_vault")
+    .update({
+      pin_enabled: body.enabled,
+      failed_attempts: 0,
+      lock_rounds: 0,
+      locked_until: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("couple_id", caller.coupleId);
+  if (error) throw new Error(error.message);
+
+  // Religou: os outros aparelhos voltam a pedir o PIN. Este continua aberto.
+  if (body.enabled) {
+    await admin.from("private_sessions").delete().eq("couple_id", caller.coupleId).neq("id", session.id);
+  }
+  return { ok: true, pinEnabled: body.enabled };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -305,6 +343,8 @@ Deno.serve(async (req) => {
         return json(await handleLock(req, caller, false));
       case "lock_all":
         return json(await handleLock(req, caller, true));
+      case "set_pin_enabled":
+        return json(await handleSetPinEnabled(req, caller, body));
       default:
         return json({ error: "Ação desconhecida" }, 400);
     }

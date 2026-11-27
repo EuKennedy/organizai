@@ -74,6 +74,8 @@ async function call<T>(action: string, payload: Record<string, unknown> = {}): P
 
 export interface VaultStatus {
   hasPin: boolean;
+  /** false = o dono desligou o PIN: quem está logado entra direto */
+  pinEnabled: boolean;
   unlocked: boolean;
   expiresAt: string | null;
   lockedUntil: string | null;
@@ -93,7 +95,8 @@ export async function fetchVaultStatus(): Promise<VaultStatus> {
   const status = await call<VaultStatus>("status");
   // Token vencido/revogado no servidor → limpa o local.
   if (!status.unlocked && getPrivateToken()) saveToken(null);
-  return status;
+  // função antiga não manda o campo: PIN ligado
+  return { ...status, pinEnabled: status.pinEnabled !== false };
 }
 
 /** Abre o cofre com o PIN. */
@@ -103,6 +106,17 @@ export async function unlockWithPin(pin: string): Promise<void> {
     label: deviceLabel(),
   });
   saveToken(token);
+}
+
+/** PIN desligado: abre o cofre neste aparelho sem PIN. */
+export async function openWithoutPin(): Promise<void> {
+  const { token } = await call<{ token: string; expiresAt: string }>("unlock", { label: deviceLabel() });
+  saveToken(token);
+}
+
+/** Liga/desliga o PIN (exige o cofre aberto). Religar fecha os outros aparelhos. */
+export async function setPinEnabled(enabled: boolean): Promise<void> {
+  await call("set_pin_enabled", { enabled });
 }
 
 /**

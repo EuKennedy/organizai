@@ -20,7 +20,13 @@ export function PrivateGate({ children }: { children: ReactNode }) {
   if (vault.phase === "unlocked") {
     return (
       <PrivateVaultContext.Provider
-        value={{ lock: vault.lock, lockEverywhere: vault.lockEverywhere, changePin: vault.changePin }}
+        value={{
+          lock: vault.lock,
+          lockEverywhere: vault.lockEverywhere,
+          changePin: vault.changePin,
+          pinEnabled: vault.status?.pinEnabled !== false,
+          setPinEnabled: vault.setPinEnabled,
+        }}
       >
         {children}
       </PrivateVaultContext.Provider>
