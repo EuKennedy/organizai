@@ -501,6 +501,13 @@ function buildDates(): DateIdea[] {
     created_at: at(d.date, "09:00"),
     updated_at: at(d.date, "23:30"),
   }));
+  // Date feito sem valor anotado (mostra o "Buscar gastos do dia").
+  list.push({
+    id: "demo-date-nocost-1", user_id: DEMO_USER, name: "Jantar + cinema", address: null,
+    date_time: at("2026-11-21", "20:00"), expected_weather: null, maps_link: null, place_name: "Shopping",
+    place_photos: [], status: "done", cost_tier: 2, estimated_cost: 200, actual_cost: null,
+    created_at: at("2026-11-21", "09:00"), updated_at: at("2026-11-21", "23:30"),
+  });
   list.push({
     id: "demo-date-idea-1", user_id: DEMO_USER, name: "Fim de semana na serra", address: null, date_time: null,
     expected_weather: null, maps_link: null, place_name: "Campos do Jordão", place_photos: [], status: "idea",

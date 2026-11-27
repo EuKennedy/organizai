@@ -15,8 +15,10 @@ import {
   ChevronRight,
   Heart,
   Info,
+  Loader2,
   Pencil,
   Receipt,
+  Search,
   TrendingUp,
   X,
 } from "lucide-react";
@@ -36,8 +38,8 @@ import {
   StatusPill,
 } from "@/components/spend-control/glass";
 import type { StatusTone } from "@/components/spend-control/glass";
-import { dayOfMonth, formatBRL, formatBRLCompact, monthLabel, weekdayShort } from "@/lib/spend-control/engine";
-import type { DaySummary, SectionProps, SpendControlApi } from "@/lib/spend-control/types";
+import { SPEND_GROUPS, dayOfMonth, formatBRL, formatBRLCompact, monthLabel, weekdayShort } from "@/lib/spend-control/engine";
+import type { DaySummary, SectionProps, SpendControlApi, SpendGroup, SpendTx } from "@/lib/spend-control/types";
 import { btnPrimarySm, btnSecondarySm } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 import type { DateIdea } from "@/types";
@@ -200,6 +202,200 @@ function DateCostEditor({
         </button>
       )}
     </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// DayExpenseFinder — "Buscar gastos do dia": escolhe os lançamentos do rolê,
+// soma, grava no date e marca como relacionamento (regra do max: não conta 2x)
+// ---------------------------------------------------------------------------
+
+/** Grupos que costumam ser gasto de date — já vêm marcados. */
+const DATE_LIKE_GROUPS = new Set<SpendGroup>(["eating_out", "leisure", "delivery", "ride", "travel"]);
+
+function finderCandidates(day: DaySummary): SpendTx[] {
+  return day.transactions
+    .filter((t) => t.type === "expense" && t.counts)
+    .sort((a, b) => b.amount - a.amount);
+}
+
+function DayExpenseFinder({
+  date,
+  day,
+  nextDay,
+  api,
+  onClose,
+}: {
+  date: DateIdea;
+  day: DaySummary;
+  nextDay: DaySummary | null;
+  api: SpendControlApi;
+  onClose: () => void;
+}) {
+  const sameDay = useMemo(() => finderCandidates(day), [day]);
+  const following = useMemo(() => (nextDay ? finderCandidates(nextDay) : []), [nextDay]);
+  const [selected, setSelected] = useState<Set<string>>(
+    () => new Set(sameDay.filter((t) => t.relationship || DATE_LIKE_GROUPS.has(t.group)).map((t) => t.id)),
+  );
+  const [busy, setBusy] = useState(false);
+
+  const all = [...sameDay, ...following];
+  const total = Math.round(all.filter((t) => selected.has(t.id)).reduce((s, t) => s + t.amount, 0) * 100) / 100;
+
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function apply() {
+    if (total <= 0 || busy) return;
+    setBusy(true);
+    try {
+      await api.updateDateCost(date.id, total);
+      // Marca como relacionamento sem desmarcar o que já estava marcado no dia.
+      const note = `Date: ${date.name}`;
+      for (const d of [day, nextDay]) {
+        if (!d) continue;
+        const picked = d.transactions.filter((t) => selected.has(t.id)).map((t) => t.id);
+        if (picked.length === 0) continue;
+        const already = d.transactions.filter((t) => t.relationship).map((t) => t.id);
+        const ids = Array.from(new Set([...already, ...picked]));
+        await api.setRelationshipForDay(d.date, ids, d.review?.relationship_note ?? note);
+      }
+      toast.success(`${date.name}: ${formatBRL(total)} anotado e marcado como relacionamento.`);
+      onClose();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const row = (t: SpendTx) => {
+    const meta = SPEND_GROUPS[t.group];
+    const checked = selected.has(t.id);
+    return (
+      <li key={t.id}>
+        <label
+          className={cn(
+            "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2 transition-colors",
+            checked ? "bg-[var(--sc-neon-soft)]" : "hover:bg-muted/40",
+          )}
+        >
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={() => toggle(t.id)}
+            className="size-4 shrink-0 accent-[var(--primary)]"
+          />
+          <span aria-hidden="true" className="text-base leading-none">
+            {meta.emoji}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium">{t.label}</span>
+            <span className="block truncate text-[11px] text-muted-foreground">
+              {meta.label}
+              {t.relationship ? " · já marcado" : ""}
+            </span>
+          </span>
+          <span className="sc-num shrink-0 text-sm font-semibold">{formatBRL(t.amount)}</span>
+        </label>
+      </li>
+    );
+  };
+
+  return (
+    <div className="mt-1 w-full basis-full rounded-2xl border border-[var(--sc-neon-soft)] bg-background/40 p-3">
+      {all.length === 0 ? (
+        <p className="px-1 py-2 text-sm text-muted-foreground">
+          Nenhum gasto lançado em {dayLabel(day.date, day.weekday)}
+          {nextDay ? " nem no dia seguinte" : ""}. Se foi em dinheiro ou outro banco, digita o valor acima.
+        </p>
+      ) : (
+        <>
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            {dayLabel(day.date, day.weekday)}
+          </p>
+          {sameDay.length > 0 ? (
+            <ul className="mt-1 space-y-0.5">{sameDay.map(row)}</ul>
+          ) : (
+            <p className="px-1 py-1.5 text-xs text-muted-foreground">Nada lançado nesse dia.</p>
+          )}
+          {nextDay && following.length > 0 && (
+            <>
+              <p className="mt-3 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                {dayLabel(nextDay.date, nextDay.weekday)} · o cartão às vezes lança depois
+              </p>
+              <ul className="mt-1 space-y-0.5">{following.map(row)}</ul>
+            </>
+          )}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+            <span className="text-xs text-muted-foreground">
+              {selected.size} selecionado{selected.size === 1 ? "" : "s"} ·{" "}
+              <span className="sc-num font-semibold text-foreground">{formatBRL(total)}</span>
+            </span>
+            <span className="flex gap-2">
+              <button type="button" onClick={onClose} className={cn(btnSecondarySm, "min-h-10")}>
+                Fechar
+              </button>
+              <button
+                type="button"
+                onClick={() => void apply()}
+                disabled={busy || total <= 0}
+                className={cn(btnPrimarySm, "min-h-10")}
+              >
+                {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Check className="size-3.5" aria-hidden="true" />}
+                Usar {formatBRL(total)}
+              </button>
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MissingCostRow({
+  date,
+  day,
+  nextDay,
+  api,
+}: {
+  date: DateIdea;
+  day: DaySummary;
+  nextDay: DaySummary | null;
+  api: SpendControlApi;
+}) {
+  const [finding, setFinding] = useState(false);
+  return (
+    <li className="sc-glass-lite flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+      <DateTile day={day} />
+      <span className="min-w-0 flex-1 basis-32">
+        <span className="block truncate text-sm font-semibold">{date.name}</span>
+        <span className="block truncate text-[11px] text-muted-foreground">
+          {date.place_name ?? date.address ?? dayLabel(day.date, day.weekday)}
+        </span>
+      </span>
+      <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => setFinding((v) => !v)}
+          aria-expanded={finding}
+          className={cn(btnSecondarySm, "min-h-10")}
+        >
+          <Search className="size-3.5" aria-hidden="true" />
+          Buscar gastos do dia
+        </button>
+        <DateCostEditor date={date} api={api} alwaysOpen />
+      </span>
+      {finding && (
+        <DayExpenseFinder date={date} day={day} nextDay={nextDay} api={api} onClose={() => setFinding(false)} />
+      )}
+    </li>
   );
 }
 
@@ -803,21 +999,18 @@ export function RelationshipSection({ summary, api, month, onOpenDay, onNavigate
             as="h3"
             title="Dates sem"
             accent="valor"
-            description="Esses rolês já aconteceram, mas ainda não entram na conta. Coloca quanto saiu."
+            description="Esses rolês já aconteceram, mas ainda não entram na conta. Busca os gastos do dia ou digita quanto saiu."
             action={<GlassBadge tone="warn">{missingCost.length}</GlassBadge>}
           />
           <ul className="mt-4 space-y-2">
             {missingCost.map(({ day, date }) => (
-              <li key={date.id} className="sc-glass-lite flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
-                <DateTile day={day} />
-                <span className="min-w-0 flex-1 basis-32">
-                  <span className="block truncate text-sm font-semibold">{date.name}</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    {date.place_name ?? date.address ?? dayLabel(day.date, day.weekday)}
-                  </span>
-                </span>
-                <DateCostEditor date={date} api={api} alwaysOpen />
-              </li>
+              <MissingCostRow
+                key={date.id}
+                date={date}
+                day={day}
+                nextDay={summary.days.find((d) => d.date > day.date) ?? null}
+                api={api}
+              />
             ))}
           </ul>
         </GlassCard>
