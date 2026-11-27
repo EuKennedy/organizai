@@ -112,6 +112,57 @@ export interface Transaction {
   date: string;
   type: "income" | "expense";
   created_at: string;
+  /** 'manual' (digitado no app) | 'open_finance' (importado do banco) */
+  source?: "manual" | "open_finance";
+  external_id?: string | null;
+  bank_account_id?: string | null;
+  status?: "posted" | "pending";
+  merchant?: string | null;
+  /** Parcela do cartão, ex: "2/10" */
+  installment?: string | null;
+  raw_category?: string | null;
+  /** Fora dos totais (pagamento de fatura, transferência entre contas próprias…) */
+  ignored?: boolean;
+  /** Casal editou categoria/ignored na mão — a sync não sobrescreve */
+  user_edited?: boolean;
+}
+
+export interface BankConnection {
+  id: string;
+  couple_id: string;
+  user_id: string;
+  item_id: string;
+  connector_id: number | null;
+  connector_name: string;
+  connector_image_url: string | null;
+  connector_color: string | null;
+  status: string | null;
+  execution_status: string | null;
+  last_error: string | null;
+  consent_expires_at: string | null;
+  last_synced_at: string | null;
+  sync_status: "idle" | "syncing" | "error";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BankAccount {
+  id: string;
+  couple_id: string;
+  connection_id: string;
+  external_id: string;
+  type: "BANK" | "CREDIT";
+  subtype: string | null;
+  name: string;
+  number_last4: string | null;
+  balance: number | null;
+  currency_code: string;
+  credit_limit: number | null;
+  available_credit_limit: number | null;
+  bill_due_date: string | null;
+  hidden: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface FinancialGoal {
@@ -241,6 +292,12 @@ export const EXPENSE_CATEGORIES = [
   "Educacao",
   "Compras",
   "Viagem",
+  "Assinaturas",
+  "Servicos",
+  "Taxas",
+  "Transferencias",
+  "Investimentos",
+  "Salario",
   "Outros",
 ] as const;
 

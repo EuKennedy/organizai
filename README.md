@@ -38,6 +38,10 @@ at all: I wanted the thing we'd actually use, not a backend to maintain.
 - **Expenses / Goals** — monthly dashboard with category pie chart; savings
   goals with a deposit timeline and trash-to-undo per deposit. A trip is just
   a goal with a deadline.
+- **Open Finance** — bank accounts and credit cards connected through Pluggy /
+  MeuPluggy (read-only). Transactions import on their own, get categorized,
+  and skip card-bill payments so nothing is counted twice. Setup in
+  [`docs/OPEN_FINANCE.md`](docs/OPEN_FINANCE.md).
 - **Baby names** — "para um dia". The most personal screen in here, and the
   reason this is a couples app and not a template.
 
@@ -50,7 +54,7 @@ at all: I wanted the thing we'd actually use, not a backend to maintain.
 | Charts | Recharts |
 | Backend | Supabase (PostgreSQL + Auth + Storage + RLS) |
 | Proxy | Cloudflare Worker (optional, used only when a network blocks `*.supabase.co`) |
-| External API | TMDB |
+| External API | TMDB, Pluggy (Open Finance) |
 | Hosting | GitHub Pages via GitHub Actions |
 
 ## Running your own instance

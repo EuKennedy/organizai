@@ -23,6 +23,10 @@ export function useRealtimeRefetch(
 ) {
   const reactId = useId();
   const instanceRef = useRef<string | null>(null);
+  const refetchRef = useRef(refetch);
+  useEffect(() => {
+    refetchRef.current = refetch;
+  });
   if (instanceRef.current === null) {
     instanceRef.current =
       (typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -35,16 +39,27 @@ export function useRealtimeRefetch(
 
     const channelName = `rt:${coupleId}:${tables.join(",")}:${reactId}:${instanceRef.current}`;
     const channel = supabase.channel(channelName);
+    // Debounce: a bank sync can upsert hundreds of rows at once — collapse
+    // the burst of change events into a single refetch.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefetch = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        refetchRef.current();
+      }, 400);
+    };
     for (const t of tables) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (channel as any).on(
         "postgres_changes",
         { event: "*", schema: "public", table: t, filter: `couple_id=eq.${coupleId}` },
-        () => refetch()
+        scheduleRefetch
       );
     }
     channel.subscribe();
     return () => {
+      if (timer) clearTimeout(timer);
       supabase.removeChannel(channel);
     };
     // We resubscribe only when couple or table list changes.

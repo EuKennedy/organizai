@@ -18,11 +18,23 @@ export function useTransactions() {
     }
     setLoading(true);
     try {
-      const { data } = await supabase
-        .from("transactions")
-        .select("*")
-        .order("date", { ascending: false });
-      setTransactions((data as Transaction[] | null) ?? []);
+      // PostgREST corta em 1000 linhas por request; com o Open Finance
+      // importando 12 meses de extrato, paginamos.
+      const PAGE = 1000;
+      const all: Transaction[] = [];
+      for (let from = 0; from < 50_000; from += PAGE) {
+        const { data, error } = await supabase
+          .from("transactions")
+          .select("*")
+          .order("date", { ascending: false })
+          .order("created_at", { ascending: false })
+          .range(from, from + PAGE - 1);
+        if (error) throw error;
+        const rows = (data as Transaction[] | null) ?? [];
+        all.push(...rows);
+        if (rows.length < PAGE) break;
+      }
+      setTransactions(all);
     } catch (err) {
       console.error("[transactions] fetch failed", err);
     } finally {
@@ -36,7 +48,9 @@ export function useTransactions() {
 
   useRealtimeRefetch(couple?.id ?? null, ["transactions"], fetchTransactions);
 
-  const addTransaction = async (t: Omit<Transaction, "id" | "user_id" | "created_at">) => {
+  const addTransaction = async (
+    t: Pick<Transaction, "amount" | "category" | "description" | "date" | "type">
+  ) => {
     if (!user || !couple) return;
     const { error } = await supabase
       .from("transactions")
@@ -45,13 +59,38 @@ export function useTransactions() {
     await fetchTransactions();
   };
 
+  const updateTransaction = async (
+    id: string,
+    updates: Partial<Pick<Transaction, "category" | "description" | "ignored" | "amount" | "date" | "type">>
+  ) => {
+    const current = transactions.find((t) => t.id === id);
+    // Edição em transação importada trava category/ignored contra a sync.
+    const payload =
+      current?.source === "open_finance" && ("category" in updates || "ignored" in updates)
+        ? { ...updates, user_edited: true }
+        : updates;
+    setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, ...payload } : t)));
+    const { error } = await supabase.from("transactions").update(payload).eq("id", id);
+    if (error) {
+      await fetchTransactions();
+      throw new Error(error.message);
+    }
+  };
+
   const deleteTransaction = async (id: string) => {
     const { error } = await supabase.from("transactions").delete().eq("id", id);
     if (error) throw new Error(error.message);
     await fetchTransactions();
   };
 
-  return { transactions, loading, addTransaction, deleteTransaction, refetch: fetchTransactions };
+  return {
+    transactions,
+    loading,
+    addTransaction,
+    updateTransaction,
+    deleteTransaction,
+    refetch: fetchTransactions,
+  };
 }
 
 export function useGoals() {

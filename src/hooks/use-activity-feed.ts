@@ -12,6 +12,8 @@ interface TableQuery {
   url: (row: Record<string, unknown>) => string;
   /** Use updated_at if present, else created_at */
   timestampField?: "created_at" | "updated_at";
+  /** Only rows matching column = value (e.g. skip imported bank transactions) */
+  eq?: [string, string];
 }
 
 const TABLES: TableQuery[] = [
@@ -24,7 +26,7 @@ const TABLES: TableQuery[] = [
   { table: "gallery_albums", kind: "gallery_albums", select: "id,name,created_at,updated_at,created_device", url: () => "/gallery", timestampField: "updated_at" },
   { table: "gallery_photos", kind: "gallery_photos", select: "id,album_id,caption,created_at,created_device", url: (r) => `/gallery/${(r as { album_id?: string }).album_id ?? ""}` },
   { table: "letters", kind: "letters", select: "id,title,unlock_at,created_at,updated_at,created_device", url: () => "/letters", timestampField: "updated_at" },
-  { table: "transactions", kind: "transactions", select: "id,amount,category,type,date,created_at,created_device", url: () => "/expenses" },
+  { table: "transactions", kind: "transactions", select: "id,amount,category,type,date,created_at,created_device", url: () => "/expenses", eq: ["source", "manual"] },
   { table: "financial_goals", kind: "financial_goals", select: "id,name,created_at,updated_at,created_device", url: () => "/goals", timestampField: "updated_at" },
   { table: "goal_deposits", kind: "goal_deposits", select: "id,amount,goal_id,created_at,created_device", url: () => "/goals" },
 ];
@@ -53,9 +55,9 @@ export function useActivityFeed() {
       const results = await Promise.all(
         TABLES.map(async (cfg) => {
           const orderField = cfg.timestampField ?? "created_at";
-          const { data } = await supabase
-            .from(cfg.table)
-            .select(cfg.select)
+          let query = supabase.from(cfg.table).select(cfg.select);
+          if (cfg.eq) query = query.eq(cfg.eq[0], cfg.eq[1]);
+          const { data } = await query
             .order(orderField, { ascending: false })
             .limit(PER_TABLE_LIMIT);
           if (!data) return [] as ActivityRow[];
