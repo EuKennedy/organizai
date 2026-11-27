@@ -380,7 +380,7 @@ function MissingCostRow({
           {date.place_name ?? date.address ?? dayLabel(day.date, day.weekday)}
         </span>
       </span>
-      <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+      <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 max-sm:basis-full">
         <button
           type="button"
           onClick={() => setFinding((v) => !v)}
@@ -544,10 +544,10 @@ function BudgetEditor({
 // ---------------------------------------------------------------------------
 function MiniStat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
-    <div className="sc-glass-lite min-w-0 p-3">
+    <div className="sc-glass-lite @container min-w-0 p-3">
       <p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-      <p className="sc-num mt-1 truncate text-base font-semibold sm:text-lg">{value}</p>
-      {sub != null && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{sub}</p>}
+      <p className="sc-num mt-1 truncate text-[clamp(0.8125rem,13cqi,1.125rem)] font-semibold">{value}</p>
+      {sub != null && <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{sub}</p>}
     </div>
   );
 }
@@ -1026,7 +1026,7 @@ export function RelationshipSection({ summary, api, month, onOpenDay, onNavigate
           action={timeline.length > 0 ? <GlassBadge tone="accent">{timeline.length}</GlassBadge> : undefined}
         />
         {hasAnything ? (
-          <ul className="grid gap-2 lg:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-2 lg:grid-cols-2">
             {timeline.map((day) => (
               <TimelineDay key={day.date} day={day} api={api} onOpenDay={onOpenDay} />
             ))}
@@ -1081,7 +1081,7 @@ export function RelationshipSection({ summary, api, month, onOpenDay, onNavigate
           />
         ) : (
           <>
-            <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <ul className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {shownPick.map((day) => (
                 <li key={day.date}>
                   <button
@@ -1093,7 +1093,7 @@ export function RelationshipSection({ summary, api, month, onOpenDay, onNavigate
                     <DateTile day={day} />
                     <span className="min-w-0 flex-1">
                       <span className="sc-num block truncate text-sm font-semibold">{formatBRL(day.total)}</span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
+                      <span className="line-clamp-2 block text-[11px] leading-snug text-muted-foreground">
                         {day.transactions.filter((tx) => tx.counts && tx.type === "expense").length} lançamentos
                         {day.over > 0 ? ` · ${formatBRLCompact(day.over)} acima do limite` : ""}
                       </span>

@@ -554,14 +554,14 @@ function BudgetCard({
         >
           <span className="sc-num text-sm font-semibold">{hasBudget ? pctText(gauge.pct) : "—"}</span>
         </RingGauge>
-        <div className="min-w-0 flex-1">
+        <div className="@container min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
             <span aria-hidden="true" className="text-[var(--sc-neon-ink)] [&_svg]:size-3.5">
               {icon}
             </span>
             <span className="truncate">{title}</span>
           </div>
-          <p className="sc-num mt-1.5 truncate text-2xl font-semibold leading-none">
+          <p className="sc-num mt-1.5 truncate text-[clamp(1rem,13cqi,1.5rem)] font-semibold leading-none">
             <NeonNumber value={gauge.spent} />
           </p>
           <p className="sc-num mt-1 truncate text-xs text-muted-foreground">

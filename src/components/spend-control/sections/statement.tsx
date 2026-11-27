@@ -296,10 +296,10 @@ function CategorySelect({ id, value, onChange }: { id?: string; value: string; o
 
 function TotalCell({ label, value, tone }: { label: string; value: string; tone?: "ok" | "bad" }) {
   return (
-    <div className="min-w-0 px-2 py-3 text-center sm:px-4">
+    <div className="@container min-w-0 px-1.5 py-3 text-center sm:px-4">
       <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
       <p
-        className="sc-num mt-1 truncate text-sm font-semibold sm:text-lg"
+        className="sc-num mt-1 truncate text-[clamp(0.6875rem,12.5cqi,1.125rem)] font-semibold"
         style={tone ? { color: tone === "ok" ? "var(--sc-ok)" : "var(--sc-bad)" } : undefined}
       >
         {value}

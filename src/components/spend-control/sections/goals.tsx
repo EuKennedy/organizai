@@ -450,25 +450,41 @@ function DepositForm({
 // ---------------------------------------------------------------------------
 // Submeta
 // ---------------------------------------------------------------------------
+/** Foto (ou emoji) da submeta. Com link, tocar na foto abre o produto. */
 function ItemThumb({ item }: { item: GoalItem }) {
   const src = safeUrl(item.image_url);
+  const link = safeUrl(item.link);
   const [broken, setBroken] = useState(false);
-  if (src && !broken) {
-    return (
+  const face =
+    src && !broken ? (
       <img
         src={src}
         alt=""
         loading="lazy"
         referrerPolicy="no-referrer"
         onError={() => setBroken(true)}
-        className={cn("size-10 shrink-0 rounded-lg bg-white object-contain", item.done && "opacity-60")}
+        className={cn("size-10 rounded-lg bg-white object-contain", item.done && "opacity-60")}
       />
+    ) : (
+      <span className="flex size-10 items-center justify-center rounded-lg bg-muted/40 text-lg leading-none" aria-hidden>
+        {item.emoji ?? "📦"}
+      </span>
     );
-  }
+  if (!link) return <span className="shrink-0">{face}</span>;
   return (
-    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-lg leading-none" aria-hidden>
-      {item.emoji ?? "📦"}
-    </span>
+    <a
+      href={link}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Abrir o link de ${item.name}`}
+      title="Abrir o produto"
+      className="relative shrink-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--sc-neon)]"
+    >
+      {face}
+      <span className="absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-card text-muted-foreground shadow-sm ring-1 ring-border/60">
+        <ExternalLink className="size-2.5" aria-hidden />
+      </span>
+    </a>
   );
 }
 
@@ -487,7 +503,6 @@ function ItemRow({
   const target = Number(item.target_amount) || 0;
   const current = Number(item.current_amount) || 0;
   const complete = item.done || (target > 0 && current >= target - EPS);
-  const link = safeUrl(item.link);
   const fromList = Boolean(item.wishlist_item_id);
 
   async function run(task: () => Promise<void>, ok?: string) {
@@ -553,8 +568,8 @@ function ItemRow({
       : "sem preço ainda";
 
   return (
-    <li className={cn("rounded-xl p-2 transition-colors", complete ? "bg-[color-mix(in_oklab,var(--sc-ok)_12%,transparent)]" : "hover:bg-muted/30")}>
-      <div className="flex items-center gap-2.5">
+    <li className={cn("rounded-xl p-1.5 transition-colors sm:p-2", complete ? "bg-[color-mix(in_oklab,var(--sc-ok)_12%,transparent)]" : "hover:bg-muted/30")}>
+      <div className="flex items-center gap-2 sm:gap-2.5">
         <button
           type="button"
           onClick={() =>
@@ -574,32 +589,20 @@ function ItemRow({
         </button>
         <ItemThumb item={item} />
         <span className="min-w-0 flex-1">
-          <span className={cn("block truncate text-sm font-medium", item.done && "text-muted-foreground line-through")}>{item.name}</span>
-          <span className="sc-num block truncate text-[11px] text-muted-foreground">{subtitle}</span>
+          <span className={cn("line-clamp-2 block break-words text-sm font-medium leading-snug", item.done && "text-muted-foreground line-through")}>{item.name}</span>
+          <span className="sc-num line-clamp-2 block text-[11px] leading-snug text-muted-foreground">{subtitle}</span>
         </span>
-        {link && (
-          <a
-            href={link}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={iconBtn}
-            aria-label={`Abrir o link de ${item.name}`}
-            title="Abrir o produto"
-          >
-            <ExternalLink className="size-3.5" aria-hidden />
-          </a>
-        )}
         {!item.done && (
-          <button type="button" onClick={() => onSave(item.id)} className={cn(btnSecondarySm, "min-h-9 px-2.5")} aria-label={`Guardar em ${item.name}`}>
+          <button type="button" onClick={() => onSave(item.id)} className={cn(btnSecondarySm, "min-h-9 px-2 sm:px-2.5")} aria-label={`Guardar em ${item.name}`}>
             <PiggyBank className="size-3.5" aria-hidden />
           </button>
         )}
-        <button type="button" onClick={() => setEditing(true)} className={iconBtn} aria-label={`Editar ${item.name}`}>
+        <button type="button" onClick={() => setEditing(true)} className={cn(iconBtn, "size-8 sm:size-9")} aria-label={`Editar ${item.name}`}>
           <Pencil className="size-3.5" aria-hidden />
         </button>
       </div>
       {target > 0 && !item.done && current > 0 && (
-        <div className="mt-1.5 pl-[5.75rem] pr-1">
+        <div className="mt-1.5 pl-[5.25rem] pr-1 sm:pl-[5.75rem]">
           <ProgressBar
             value={current}
             max={target}
@@ -648,10 +651,13 @@ function ItemGroupBlock({
         aria-expanded={open}
         className="flex min-h-11 w-full items-center gap-2 rounded-2xl px-3 py-2 text-left hover:bg-muted/30"
       >
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{group.label}</span>
-        <span className={cn("sc-num shrink-0 text-[11px]", all ? "text-[var(--sc-ok)]" : "text-muted-foreground")}>
-          {done}/{group.items.length}
-          {all ? " · tudo comprado" : left > 0 ? ` · faltam ${formatBRL(left)}` : ""}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold">{group.label}</span>
+          <span className={cn("sc-num block truncate text-[11px]", all ? "text-[var(--sc-ok)]" : "text-muted-foreground")}>
+            {all
+              ? `${group.items.length}/${group.items.length} · tudo comprado`
+              : `${done}/${group.items.length} comprado${done === 1 ? "" : "s"}${left > 0 ? ` · faltam ${formatBRL(left)}` : ""}`}
+          </span>
         </span>
         <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
       </button>

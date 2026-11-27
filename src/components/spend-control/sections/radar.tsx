@@ -70,9 +70,9 @@ function isCountedExpense(tx: SpendTx): boolean {
 // ---------------------------------------------------------------------------
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0">
+    <div className="@container min-w-0">
       <p className="text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">{label}</p>
-      <p className="sc-num truncate text-sm font-semibold text-foreground">{value}</p>
+      <p className="sc-num truncate text-[clamp(0.75rem,13cqi,0.875rem)] font-semibold text-foreground">{value}</p>
     </div>
   );
 }

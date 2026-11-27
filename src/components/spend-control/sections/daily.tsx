@@ -438,10 +438,11 @@ export function DailySection({ summary, api, onOpenDay }: SectionProps) {
                     <span className="sc-num text-base font-bold leading-tight">{dayOfMonth(day.date)}</span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="sc-num block truncate text-sm font-semibold">
-                      {formatBRL(day.personal)} <span className="font-normal text-muted-foreground">de {formatBRL(day.limit)}</span>
+                    <span className="sc-num block text-sm font-semibold">
+                      {formatBRL(day.personal)}{" "}
+                      <span className="whitespace-nowrap font-normal text-muted-foreground">de {formatBRL(day.limit)}</span>
                     </span>
-                    <span className="sc-num block truncate text-xs text-[var(--sc-bad)]">passou {formatBRL(day.over)}</span>
+                    <span className="sc-num block text-xs text-[var(--sc-bad)]">passou {formatBRL(day.over)}</span>
                   </span>
                   <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[color-mix(in_oklab,var(--sc-bad)_14%,transparent)] px-3 py-2 text-xs font-semibold text-[var(--sc-bad)]">
                     Justificar

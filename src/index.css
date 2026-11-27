@@ -307,6 +307,19 @@
     --sc-sheen: oklch(1 0 0 / 0.55);
   }
 
+  /* ---------- responsivo: nada vaza da tela ----------
+     Item de grid/flex nasce com min-width:auto e cresce até o texto "nowrap"
+     (truncate) caber inteiro, empurrando o cartão pra fora da tela no celular.
+     Dentro do Controle o mínimo é 0; quem precisar de largura fixa usa
+     utility (utilities vencem esta camada). */
+  .sc-root {
+    overflow-wrap: break-word;
+  }
+  .sc-root .grid > *,
+  .sc-root .flex > .flex-1 {
+    min-width: 0;
+  }
+
   @supports (color: oklch(from red l c h)) {
     .sc-root {
       --sc-neon-2: oklch(from var(--primary) l c calc(h + 42));
