@@ -249,9 +249,36 @@ export interface CardInvoice {
   installments: SpendTx[];
 }
 
+/** Período analisado (datas locais, inclusivas). */
+export interface SpendRange {
+  /** yyyy-mm-dd */
+  from: string;
+  /** yyyy-mm-dd */
+  to: string;
+}
+
+/**
+ * Filtro de contas. `null` = todas. Lançamento manual não tem conta: entra
+ * quando `includeManual`.
+ */
+export interface AccountFilter {
+  accountIds: string[];
+  includeManual: boolean;
+}
+
 export interface MonthSummary {
-  /** yyyy-mm */
+  /**
+   * yyyy-mm do início do período. Escritas por mês (orçamento, lazer, metas)
+   * usam esse mês.
+   */
   month: string;
+  /** período de fato analisado */
+  from: string;
+  to: string;
+  /** o período é exatamente um mês do dia 1 ao último */
+  isFullMonth: boolean;
+  /** "novembro de 2026" ou "04 nov – 03 dez" */
+  label: string;
   income: number;
   expense: number;
   balance: number;
@@ -301,9 +328,12 @@ export interface MonthSummary {
   ride: GroupSlice | null;
   silly: { total: number; count: number; transactions: SpendTx[] };
 
-  /** série diária acumulada pra gráfico de área */
+  /**
+   * série diária acumulada pra gráfico de área. `day` = posição no período
+   * (1, 2, 3…) — num mês cheio coincide com o dia do mês.
+   */
   cumulative: { date: string; day: number; spent: number; personal: number; relationship: number }[];
-  /** comparação com o mês anterior (null se não há dados) */
+  /** comparação com o período anterior do mesmo tamanho (null se não há dados) */
   previous: { expense: number; deltaPct: number } | null;
 
   invoices: CardInvoice[];

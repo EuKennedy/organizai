@@ -3,8 +3,6 @@ import { useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
   CreditCard,
   Heart,
   LayoutDashboard,
@@ -17,10 +15,12 @@ import {
   Target,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { buildMonthSummary, listAvailableMonths, monthLabel } from "@/lib/spend-control/engine";
-import type { SectionProps, SpendControlApi, SpendTab } from "@/lib/spend-control/types";
+import { buildSummary, monthRange } from "@/lib/spend-control/engine";
+import { readAccounts, readRange, writeAccounts, writeRange } from "@/lib/spend-control/period";
+import type { AccountFilter, SectionProps, SpendControlApi, SpendRange, SpendTab } from "@/lib/spend-control/types";
+import { PeriodPicker } from "./period-picker";
+import { AccountFilterBar } from "./account-filter";
 import { GlassAmbient, GlassSkeleton, GlassTabs, type GlassTabItem } from "./glass";
 import { DaySheet } from "./day-sheet";
 import { SpendSettingsDialog } from "./settings-dialog";
@@ -34,7 +34,6 @@ import { CardsSection } from "./sections/cards";
 import { GoalsSection } from "./sections/goals";
 
 const TAB_PARAM = "aba";
-const MONTH_PARAM = "mes";
 
 const TABS: ReadonlyArray<{ value: SpendTab; label: string; icon: ReactNode }> = [
   { value: "overview", label: "Visão geral", icon: <LayoutDashboard className="size-4" aria-hidden /> },
@@ -51,13 +50,7 @@ function parseTab(raw: string | null): SpendTab {
   return TABS.find((t) => t.value === raw)?.value ?? "overview";
 }
 
-function isMonth(raw: string | null): raw is string {
-  return raw !== null && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw);
-}
 
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
 
 function Section({ tab, bankSlot, ...props }: SectionProps & { tab: SpendTab; bankSlot?: ReactNode }) {
   switch (tab) {
@@ -100,38 +93,32 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
   const [openDate, setOpenDate] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  const todayMonth = api.input.today.slice(0, 7);
-  const rawMonth = params.get(MONTH_PARAM);
-  const month = isMonth(rawMonth) ? rawMonth : todayMonth;
+  const today = api.input.today;
+  const range = useMemo(() => readRange(params, today), [params, today]);
+  const accounts = useMemo(() => readAccounts(params), [params]);
   const tab = parseTab(params.get(TAB_PARAM));
 
-  const months = useMemo(() => {
-    const list = listAvailableMonths(api.input);
-    if (!list.includes(month)) list.push(month);
-    // Mês que vem sempre disponível, pra planejar lazer/orçamento antes.
-    const [ty, tm] = todayMonth.split("-").map(Number);
-    if (ty && tm) {
-      const next = tm === 12 ? `${ty + 1}-01` : `${ty}-${String(tm + 1).padStart(2, "0")}`;
-      if (!list.includes(next)) list.push(next);
-    }
-    return list.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-  }, [api.input, month, todayMonth]);
+  const summary = useMemo(() => buildSummary(api.input, { range, accounts }), [api.input, range, accounts]);
+  const month = summary.month;
 
-  const summary = useMemo(() => buildMonthSummary(api.input, month), [api.input, month]);
+  const setRange = useCallback(
+    (next: SpendRange) => setParams((prev) => writeRange(prev, next, today), { replace: true }),
+    [setParams, today],
+  );
 
-  const setMonth = useCallback(
-    (next: string) => {
-      setParams(
-        (prev) => {
-          const p = new URLSearchParams(prev);
-          if (next === todayMonth) p.delete(MONTH_PARAM);
-          else p.set(MONTH_PARAM, next);
-          return p;
-        },
-        { replace: true },
-      );
-    },
-    [setParams, todayMonth],
+  const setAccounts = useCallback(
+    (next: AccountFilter | null) => setParams((prev) => writeAccounts(prev, next), { replace: true }),
+    [setParams],
+  );
+
+  const hasManual = useMemo(
+    () => api.input.transactions.some((t) => !t.bank_account_id),
+    [api.input.transactions],
+  );
+  // Fechamento da fatura aberta (pro atalho "Ciclo da fatura"), sem depender do filtro.
+  const closingDate = useMemo(
+    () => buildSummary(api.input, { range: monthRange(today.slice(0, 7)) }).invoices.find((i) => i.closingDate)?.closingDate ?? null,
+    [api.input, today],
   );
 
   const setTab = useCallback(
@@ -148,12 +135,11 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
 
   const openDay = useCallback(
     (date: string) => {
-      const dateMonth = date.slice(0, 7);
-      if (isMonth(dateMonth) && dateMonth !== month) setMonth(dateMonth);
+      if (date < range.from || date > range.to) setRange(monthRange(date.slice(0, 7)));
       setOpenDate(date);
       setSheetOpen(true);
     },
-    [month, setMonth],
+    [range, setRange],
   );
 
   const closeDay = useCallback(() => setSheetOpen(false), []);
@@ -173,9 +159,6 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
     }
   };
 
-  const idx = months.indexOf(month);
-  const older = idx >= 0 ? months[idx + 1] : undefined;
-  const newer = idx > 0 ? months[idx - 1] : undefined;
 
   const pending = summary.daily.pending.length;
   const tabItems: GlassTabItem<SpendTab>[] = TABS.map((t) => (t.value === "daily" ? { ...t, badge: pending } : t));
@@ -193,45 +176,13 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
             Cada real <em className="sc-neon-text font-serif font-normal italic">no seu lugar</em>
           </h1>
           <p className="mt-2 max-w-md text-sm text-muted-foreground">
-            O dia, o mês, a gente e as metas — tudo num painel só.
+            O dia, o período que você escolher, a gente e as metas — tudo num painel só.
           </p>
         </div>
 
         <div className="flex min-w-0 items-center gap-2">
           {headerExtra}
-          <button
-            type="button"
-            className={iconBtn}
-            onClick={() => older && setMonth(older)}
-            disabled={!older}
-            aria-label="Mês anterior"
-          >
-            <ChevronLeft className="size-4" aria-hidden />
-          </button>
-          <Select value={month} onValueChange={setMonth}>
-            <SelectTrigger
-              aria-label="Mês"
-              className="sc-glass-lite !h-10 min-w-0 flex-1 rounded-full border-[var(--sc-glass-border)] px-4 text-sm font-medium sm:w-48 sm:flex-none"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {months.map((m) => (
-                <SelectItem key={m} value={m}>
-                  {capitalize(monthLabel(m))}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <button
-            type="button"
-            className={iconBtn}
-            onClick={() => newer && setMonth(newer)}
-            disabled={!newer}
-            aria-label="Próximo mês"
-          >
-            <ChevronRight className="size-4" aria-hidden />
-          </button>
+          <PeriodPicker range={range} onChange={setRange} today={today} closingDate={closingDate} />
           {api.hasBankConnection && (
             <button
               type="button"
@@ -258,7 +209,11 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
         </div>
       </header>
 
-      <GlassTabs items={tabItems} value={tab} onChange={setTab} label="Seções do controle de gastos" className="mt-5" />
+      <div className="mt-4">
+        <AccountFilterBar accounts={api.input.accounts} hasManual={hasManual} value={accounts} onChange={setAccounts} />
+      </div>
+
+      <GlassTabs items={tabItems} value={tab} onChange={setTab} label="Seções do controle de gastos" className="mt-3" />
 
       <div className="mt-5 min-w-0 sm:mt-6" role="tabpanel" aria-label={TABS.find((t) => t.value === tab)?.label}>
         {api.loading ? (
@@ -275,7 +230,7 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
         ) : (
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              key={`${tab}:${month}`}
+              key={`${tab}:${range.from}:${range.to}`}
               initial={reduce ? { opacity: 0 } : { opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6 }}

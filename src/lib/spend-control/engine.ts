@@ -15,7 +15,9 @@ import type { BankAccount, DateIdea, Transaction } from "../../types";
 import type {
   BudgetGauge,
   CardBill,
+  AccountFilter,
   CardInvoice,
+  SpendRange,
   DayReview,
   DayStatus,
   DaySummary,
@@ -758,13 +760,13 @@ function findMonthRow(months: SpendMonth[] | undefined, month: string): SpendMon
   return null;
 }
 
-function buildInvoices(input: SpendInput, prep: Prepared, month: string): CardInvoice[] {
+function buildInvoices(input: SpendInput, prep: Prepared, from: string, to: string): CardInvoice[] {
   const invoices: CardInvoice[] = [];
   for (const account of input.accounts ?? []) {
     if (account.type !== "CREDIT" || account.hidden === true) continue;
 
     const accountTx = prep.all.filter((tx) => tx.bank_account_id === account.id && isCountedExpense(tx));
-    const monthTx = accountTx.filter((tx) => tx.date.slice(0, 7) === month);
+    const monthTx = accountTx.filter((tx) => tx.date >= from && tx.date <= to);
 
     const historyMap = new Map<string, number>();
     for (const tx of accountTx) {
@@ -860,29 +862,120 @@ function buildInvoices(input: SpendInput, prep: Prepared, month: string): CardIn
  *  - `transactions` inclui os lançamentos que não contam (`counts=false`),
  *    pra o extrato poder mostrá-los apagados.
  */
+/** Período do mês inteiro: dia 1 ao último dia. */
+export function monthRange(month: string): SpendRange {
+  const key = isMonthString(month) ? month : String(month ?? "").slice(0, 7);
+  const total = daysInMonth(key);
+  return { from: `${key}-01`, to: `${key}-${pad2(Math.max(total, 1))}` };
+}
+
+const SHORT_MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+/** "novembro de 2026" (mês cheio) ou "04 nov – 03 dez" / "04 nov 2026 – 03 jan 2027". */
+export function rangeLabel(range: SpendRange): string {
+  const { from, to } = range;
+  const full = monthRange(from.slice(0, 7));
+  if (full.from === from && full.to === to) return monthLabel(from.slice(0, 7));
+  const fmt = (d: string, withYear: boolean) => {
+    const [y, m, day] = splitDate(d);
+    return `${pad2(day)} ${SHORT_MONTHS[m - 1] ?? ""}${withYear ? ` ${y}` : ""}`;
+  };
+  if (from === to) return fmt(from, true);
+  const sameYear = from.slice(0, 4) === to.slice(0, 4);
+  return `${fmt(from, !sameYear)} – ${fmt(to, !sameYear)}`;
+}
+
+/** Conta quantos dias tem o período (inclusivo). */
+function rangeLength(from: string, to: string): number {
+  const [y1, m1, d1] = splitDate(from);
+  const [y2, m2, d2] = splitDate(to);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000) + 1;
+}
+
+/** Deixa só os lançamentos/contas/faturas das contas escolhidas. */
+export function filterInputByAccounts(input: SpendInput, filter: AccountFilter | null | undefined): SpendInput {
+  if (!filter) return input;
+  const ids = new Set(filter.accountIds);
+  return {
+    ...input,
+    transactions: (input.transactions ?? []).filter((tx) =>
+      tx.bank_account_id ? ids.has(tx.bank_account_id) : filter.includeManual
+    ),
+    accounts: (input.accounts ?? []).filter((a) => ids.has(a.id)),
+    bills: (input.bills ?? []).filter((b) => ids.has(b.bank_account_id)),
+  };
+}
+
+/**
+ * Orçamento mensal proporcional ao período: cada mês tocado entra com a
+ * fração de dias dele que cai no período. Mês cheio = orçamento do mês.
+ */
+function proratedBudget(
+  months: SpendMonth[] | undefined,
+  from: string,
+  to: string,
+  pick: (row: SpendMonth | null) => number
+): number {
+  let total = 0;
+  let cursor = from.slice(0, 7);
+  for (let i = 0; i < 40 && `${cursor}-01` <= to; i++) {
+    const r = monthRange(cursor);
+    const start = r.from > from ? r.from : from;
+    const end = r.to < to ? r.to : to;
+    if (start <= end) {
+      total += pick(findMonthRow(months, cursor)) * (rangeLength(start, end) / daysInMonth(cursor));
+    }
+    const [y, m] = splitDate(`${cursor}-01`);
+    cursor = m >= 12 ? `${y + 1}-01` : `${y}-${pad2(m + 1)}`;
+  }
+  return round2(total);
+}
+
 export function buildMonthSummary(input: SpendInput, month: string): MonthSummary {
-  const monthKey = isMonthString(month) ? month : String(month ?? "").slice(0, 7);
+  return buildSummary(input, { range: monthRange(month) });
+}
+
+const MAX_RANGE_DAYS = 400;
+
+/**
+ * Resumo de um período qualquer (de/até), opcionalmente só de algumas contas.
+ * Mesmas regras do mês; orçamentos mensais entram proporcionais aos dias.
+ */
+export function buildSummary(
+  rawInput: SpendInput,
+  options: { range: SpendRange; accounts?: AccountFilter | null }
+): MonthSummary {
+  const input = filterInputByAccounts(rawInput, options.accounts);
+  let from = isDateString(options.range.from) ? options.range.from.slice(0, 10) : monthRange(rawInput.today.slice(0, 7)).from;
+  let to = isDateString(options.range.to) ? options.range.to.slice(0, 10) : from;
+  if (to < from) [from, to] = [to, from];
+  if (rangeLength(from, to) > MAX_RANGE_DAYS) to = addDays(from, MAX_RANGE_DAYS - 1);
+  const monthKey = from.slice(0, 7);
+  const fullMonth = monthRange(monthKey);
+  const isFullMonth = fullMonth.from === from && fullMonth.to === to;
+  const totalDays = rangeLength(from, to);
+  const prevTo = addDays(from, -1);
+  const prevFrom = isFullMonth ? monthRange(previousMonth(monthKey)).from : addDays(from, -totalDays);
+
   const today = isDateString(input.today) ? input.today.slice(0, 10) : "";
   const prep = prepare(input);
 
-  // --- lançamentos do mês, por dia -----------------------------------------
+  // --- lançamentos do período, por dia -------------------------------------
   const monthTx: SpendTx[] = [];
   const txByDay = new Map<string, SpendTx[]>();
   const personalByDay = new Map<string, number>();
   let earliest: string | null = null;
   let previousExpense = 0;
-  const prevKey = previousMonth(monthKey);
 
   for (const tx of prep.all) {
     if (earliest === null || tx.date < earliest) earliest = tx.date;
     if (tx.countsInDailyLimit) personalByDay.set(tx.date, (personalByDay.get(tx.date) ?? 0) + tx.amount);
-    const txMonth = tx.date.slice(0, 7);
-    if (txMonth === monthKey) {
+    if (tx.date >= from && tx.date <= to) {
       monthTx.push(tx);
       const list = txByDay.get(tx.date);
       if (list) list.push(tx);
       else txByDay.set(tx.date, [tx]);
-    } else if (txMonth === prevKey && isCountedExpense(tx)) {
+    } else if (tx.date >= prevFrom && tx.date <= prevTo && isCountedExpense(tx)) {
       previousExpense += tx.amount;
     }
   }
@@ -891,10 +984,8 @@ export function buildMonthSummary(input: SpendInput, month: string): MonthSummar
   monthTx.sort(byNewest);
 
   // --- dias ----------------------------------------------------------------
-  const totalDays = daysInMonth(monthKey);
   const days: DaySummary[] = [];
-  for (let d = 1; d <= totalDays; d++) {
-    const date = `${monthKey}-${pad2(d)}`;
+  for (let i = 0, date = from; i < totalDays; i++, date = addDays(date, 1)) {
     days.push(buildDay(date, txByDay.get(date) ?? [], prep, today));
   }
   const todaySummary = days.find((d) => d.date === today) ?? null;
@@ -915,13 +1006,14 @@ export function buildMonthSummary(input: SpendInput, month: string): MonthSummar
   expense = round2(expense);
 
   const monthRow = findMonthRow(input.months, monthKey);
-  const savedOverride = monthRow ? numOrNull(monthRow.saved_override) : null;
+  // "Guardei X" na mão só vale quando o período é o mês inteiro.
+  const savedOverride = isFullMonth && monthRow ? numOrNull(monthRow.saved_override) : null;
   const saved = round2(savedOverride !== null ? Math.max(savedOverride, 0) : Math.max(income - expense, 0));
 
   let allocated = 0;
   for (const dep of input.goalDeposits ?? []) {
     const day = saoPauloDay(dep.created_at);
-    if (day !== null && day.slice(0, 7) === monthKey) allocated += num(dep.amount);
+    if (day !== null && day >= from && day <= to) allocated += num(dep.amount);
   }
   allocated = round2(Math.max(allocated, 0));
 
@@ -951,11 +1043,9 @@ export function buildMonthSummary(input: SpendInput, month: string): MonthSummar
     }
   }
 
-  const lastDay = totalDays > 0 ? `${monthKey}-${pad2(totalDays)}` : "";
-  const firstDay = `${monthKey}-01`;
   let streak = 0;
-  if (today !== "" && totalDays > 0 && firstDay <= today) {
-    streak = computeStreak(prep, personalByDay, lastDay < today ? lastDay : today, earliest);
+  if (today !== "" && totalDays > 0 && from <= today) {
+    streak = computeStreak(prep, personalByDay, to < today ? to : today, earliest);
   }
 
   // --- relacionamento ------------------------------------------------------
@@ -971,16 +1061,24 @@ export function buildMonthSummary(input: SpendInput, month: string): MonthSummar
       relDays.push(day);
     }
   }
-  const relBudgetOverride = monthRow ? numOrNull(monthRow.relationship_budget) : null;
-  const relBudget = relBudgetOverride ?? num(input.settings.relationship_monthly_budget);
+  const relDefault = num(input.settings.relationship_monthly_budget);
+  const relBudget = proratedBudget(input.months, from, to, (row) => {
+    const o = row ? numOrNull(row.relationship_budget) : null;
+    return o ?? relDefault;
+  });
 
   // --- lazer ---------------------------------------------------------------
   let leisureSpent = 0;
   for (const tx of expenses) if (tx.group === "leisure") leisureSpent += tx.amount;
-  const leisureBudgetOverride = monthRow ? numOrNull(monthRow.leisure_budget) : null;
-  const leisureBudget = leisureBudgetOverride ?? num(input.settings.leisure_monthly_budget);
+  const leisureDefault = num(input.settings.leisure_monthly_budget);
+  const leisureBudget = proratedBudget(input.months, from, to, (row) => {
+    const o = row ? numOrNull(row.leisure_budget) : null;
+    return o ?? leisureDefault;
+  });
+  const fromMonth = from.slice(0, 7);
+  const toMonth = to.slice(0, 7);
   const plans: LeisurePlan[] = (input.leisurePlans ?? [])
-    .filter((p) => typeof p.month === "string" && p.month.slice(0, 7) === monthKey)
+    .filter((p) => typeof p.month === "string" && p.month.slice(0, 7) >= fromMonth && p.month.slice(0, 7) <= toMonth)
     .map((p) => ({ ...p, amount: round2(Math.max(num(p.amount), 0)) }))
     .sort((a, b) => {
       const da = a.planned_date ?? "9999-99-99";
@@ -1015,7 +1113,7 @@ export function buildMonthSummary(input: SpendInput, month: string): MonthSummar
     accRel += day.relationship;
     cumulative.push({
       date: day.date,
-      day: dayOfMonth(day.date),
+      day: cumulative.length + 1,
       spent: round2(accSpent),
       personal: round2(accPersonal),
       relationship: round2(accRel),
@@ -1029,6 +1127,10 @@ export function buildMonthSummary(input: SpendInput, month: string): MonthSummar
 
   return {
     month: monthKey,
+    from,
+    to,
+    isFullMonth,
+    label: rangeLabel({ from, to }),
     income,
     expense,
     balance: round2(income - expense),
@@ -1074,7 +1176,7 @@ export function buildMonthSummary(input: SpendInput, month: string): MonthSummar
     cumulative,
     previous,
 
-    invoices: buildInvoices(input, prep, monthKey),
+    invoices: buildInvoices(input, prep, from, to),
     transactions: monthTx,
   };
 }

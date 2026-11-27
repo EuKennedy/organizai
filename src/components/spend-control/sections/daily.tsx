@@ -15,7 +15,7 @@ import {
   StatTile,
   StatusPill,
 } from "@/components/spend-control/glass";
-import { dayOfMonth, formatBRL, monthLabel, weekdayShort } from "@/lib/spend-control/engine";
+import { dayOfMonth, formatBRL, weekdayShort } from "@/lib/spend-control/engine";
 import type { DayStatus, DaySummary, SectionProps } from "@/lib/spend-control/types";
 import { btnPrimarySm, btnSecondarySm } from "@/lib/ui";
 import { cn } from "@/lib/utils";
@@ -164,7 +164,7 @@ function DayCell({
 // ---------------------------------------------------------------------------
 // Seção
 // ---------------------------------------------------------------------------
-export function DailySection({ summary, api, month, onOpenDay }: SectionProps) {
+export function DailySection({ summary, api, onOpenDay }: SectionProps) {
   const today = api.input.today;
   const { daily, days } = summary;
 
@@ -211,7 +211,7 @@ export function DailySection({ summary, api, month, onOpenDay }: SectionProps) {
   return (
     <div className="space-y-5">
       <SectionTitle
-        eyebrow={monthLabel(month)}
+        eyebrow={summary.label}
         title="Dia a"
         accent="dia"
         description={
@@ -262,7 +262,7 @@ export function DailySection({ summary, api, month, onOpenDay }: SectionProps) {
               </span>
             ))}
           </div>
-          <div className="grid grid-cols-7 gap-1 sm:gap-1.5" role="group" aria-label={`Calendário de ${monthLabel(month)}`}>
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5" role="group" aria-label={`Calendário de ${summary.label}`}>
             {Array.from({ length: leadingBlanks }, (_, i) => (
               <span key={`blank-${i}`} aria-hidden />
             ))}
@@ -375,7 +375,7 @@ export function DailySection({ summary, api, month, onOpenDay }: SectionProps) {
                 referenceLine={{ value: daily.limit, label: `teto ${limitLabel}` }}
                 onBarClick={(d) => onOpenDay(d.date)}
                 tooltipLabelFormatter={(x) => `Dia ${x}`}
-                ariaLabel={`Gasto pessoal por dia de limite em ${monthLabel(month)}, com teto de ${limitLabel}`}
+                ariaLabel={`Gasto pessoal por dia de limite em ${summary.label}, com teto de ${limitLabel}`}
               />
             </GlassCard>
           )}

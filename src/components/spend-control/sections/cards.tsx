@@ -181,7 +181,7 @@ export function CardsSection({
         eyebrow="Cartões"
         title="Faturas de"
         accent="cartão"
-        description={`Fatura aberta, limite e o que você passou no cartão em ${monthLabel(month)}.`}
+        description={`Fatura aberta, limite e o que você passou no cartão em ${summary.label}.`}
         action={syncButton}
       />
 
@@ -195,6 +195,7 @@ export function CardsSection({
             index={index}
             today={today}
             month={month}
+            periodLabel={summary.label}
             monthExpense={summary.expense}
             onOpenDay={onOpenDay}
             onSeeStatement={() => onNavigate("statement")}
@@ -329,12 +330,13 @@ interface InvoiceBlockProps {
   index: number;
   today: string;
   month: string;
+  periodLabel: string;
   monthExpense: number;
   onOpenDay: (date: string) => void;
   onSeeStatement: () => void;
 }
 
-function InvoiceBlock({ invoice, index, today, month, monthExpense, onOpenDay, onSeeStatement }: InvoiceBlockProps) {
+function InvoiceBlock({ invoice, index, today, month, periodLabel, monthExpense, onOpenDay, onSeeStatement }: InvoiceBlockProps) {
   const reduced = useReducedMotion();
   const share = monthExpense > 0 ? invoice.monthSpend / monthExpense : null;
 
@@ -353,7 +355,7 @@ function InvoiceBlock({ invoice, index, today, month, monthExpense, onOpenDay, o
           <LimitUsage invoice={invoice} />
           <div className="flex items-end justify-between gap-3 border-t border-[var(--sc-grid)] pt-3">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-muted-foreground">Passou no cartão em {monthLabel(month)}</p>
+              <p className="text-[11px] font-medium text-muted-foreground">Passou no cartão em {periodLabel}</p>
               <p className="sc-num mt-0.5 text-xl font-semibold tracking-tight">{formatBRL(invoice.monthSpend)}</p>
               <p className="text-[11px] text-muted-foreground">
                 {invoice.monthCount === 0

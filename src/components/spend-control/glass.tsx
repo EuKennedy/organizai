@@ -265,7 +265,7 @@ export function StatTile({ label, value, sub, icon, trend, tone = "default", glo
           </span>
         )}
       </div>
-      <div className="sc-num mt-2 text-[clamp(1.05rem,5.2vw,1.5rem)] font-semibold leading-tight break-words sm:text-[28px] sm:leading-none">{value}</div>
+      <div className="sc-num mt-2 min-w-0 text-[clamp(1.05rem,5.2vw,1.5rem)] font-semibold leading-tight break-words sm:text-[clamp(1.05rem,2vw,1.75rem)]">{value}</div>
       {(sub || trend) && (
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           {trend && (

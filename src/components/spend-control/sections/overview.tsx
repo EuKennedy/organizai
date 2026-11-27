@@ -36,7 +36,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { btnPrimary, btnSecondarySm } from "@/lib/ui";
-import { dayOfMonth, formatBRL, formatBRLCompact, monthLabel, weekdayShort } from "@/lib/spend-control/engine";
+import { dayOfMonth, formatBRL, formatBRLCompact, weekdayShort } from "@/lib/spend-control/engine";
 import type {
   BudgetGauge,
   DayStatus,
@@ -253,7 +253,7 @@ function MonthHero({ summary, onOpen }: { summary: MonthSummary; onOpen: () => v
       tone="tint"
       glow={pendingCount > 0 ? "bad" : "accent"}
       onClick={onOpen}
-      aria-label={`Abrir o dia a dia de ${monthLabel(summary.month)}`}
+      aria-label={`Abrir o dia a dia de ${summary.label}`}
       className="p-5 text-left sm:p-6"
     >
       <div className="flex flex-col items-center gap-5 sm:flex-row sm:gap-7">
@@ -263,7 +263,7 @@ function MonthHero({ summary, onOpen }: { summary: MonthSummary; onOpen: () => v
           size={176}
           strokeWidth={13}
           color="ok"
-          ariaLabel={`${daily.daysOk} de ${daily.limitDays} dias dentro do limite em ${monthLabel(summary.month)}`}
+          ariaLabel={`${daily.daysOk} de ${daily.limitDays} dias dentro do limite em ${summary.label}`}
         >
           <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">no limite</span>
           <span className="sc-num mt-1 text-[30px] font-semibold leading-none">
@@ -283,7 +283,7 @@ function MonthHero({ summary, onOpen }: { summary: MonthSummary; onOpen: () => v
             </StatusPill>
           </div>
           <p className="mt-3 text-balance font-serif text-2xl italic capitalize leading-tight sm:text-3xl">
-            {monthLabel(summary.month)}
+            {summary.label}
           </p>
           <p className="mt-2 text-pretty text-sm text-muted-foreground">
             {isFuture
@@ -440,18 +440,18 @@ function KpiTiles({ summary, onNavigate }: { summary: MonthSummary; onNavigate: 
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <StatTile
-        label="Despesas do mês"
+        label="Despesas"
         icon={<TrendingDown />}
         value={<NeonNumber value={summary.expense} />}
         trend={expenseTrend}
-        sub={prev ? `vs ${formatBRLCompact(prev.expense)} no mês anterior` : "sem mês anterior pra comparar"}
+        sub={prev ? `vs ${formatBRLCompact(prev.expense)} no período anterior` : "sem período anterior pra comparar"}
         onClick={() => onNavigate("statement")}
       />
       <StatTile
         label="Receitas"
         icon={<TrendingUp />}
         value={<NeonNumber value={summary.income} glow={false} />}
-        sub={summary.income > 0 ? "o que entrou no mês" : "nenhuma entrada ainda"}
+        sub={summary.income > 0 ? "o que entrou no período" : "nenhuma entrada ainda"}
       />
       <StatTile
         label="Saldo"
@@ -465,7 +465,7 @@ function KpiTiles({ summary, onNavigate }: { summary: MonthSummary; onNavigate: 
         glow={positive ? undefined : "bad"}
       />
       <StatTile
-        label="Guardado no mês"
+        label="Guardado"
         icon={<PiggyBank />}
         tone="tint"
         glow="accent"
@@ -850,14 +850,14 @@ function CumulativeCard({ summary }: { summary: MonthSummary }) {
             daysInMonth={summary.days.length}
             todayDay={todayDay}
             mode={mode}
-            ariaLabel={`Gasto acumulado em ${monthLabel(summary.month)}`}
+            ariaLabel={`Gasto acumulado em ${summary.label}`}
           />
         ) : (
           <EmptyGlass
             compact
             icon={<TrendingUp />}
             title="Ainda não tem gasto pra desenhar"
-            description="Assim que os lançamentos e os dates com valor entrarem, a curva do mês aparece aqui."
+            description="Assim que os lançamentos e os dates com valor entrarem, a curva do período aparece aqui."
           />
         )}
       </div>
@@ -931,7 +931,7 @@ function DailyBarsCard({
                 const row = byDay.get(x);
                 return row ? dayLabel(row) : `dia ${x}`;
               }}
-              ariaLabel={`Gasto pessoal por dia em ${monthLabel(summary.month)}. Toque numa barra pra abrir o dia.`}
+              ariaLabel={`Gasto pessoal por dia em ${summary.label}. Toque numa barra pra abrir o dia.`}
             />
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <StatusPill tone="ok">{daily.daysOk} no limite</StatusPill>
@@ -1053,7 +1053,7 @@ function GroupsCard({ summary, onNavigate }: { summary: MonthSummary; onNavigate
             onSliceClick={(slice) =>
               setActiveKey((cur) => (slice.key === "__rest" || cur === slice.key ? null : slice.key))
             }
-            ariaLabel="Despesas do mês por grupo"
+            ariaLabel="Despesas por grupo"
           >
             <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
               {active ? active.label : "despesas"}
@@ -1062,7 +1062,7 @@ function GroupsCard({ summary, onNavigate }: { summary: MonthSummary; onNavigate
               {formatBRLCompact(active ? active.total : summary.expense)}
             </span>
             <span className="sc-num mt-1 text-[11px] text-muted-foreground">
-              {active ? `${pctText(active.share)} do mês` : plural(groups.length, "grupo", "grupos")}
+              {active ? `${pctText(active.share)} do total` : plural(groups.length, "grupo", "grupos")}
             </span>
           </NeonDonut>
 
@@ -1145,7 +1145,7 @@ function GroupsCard({ summary, onNavigate }: { summary: MonthSummary; onNavigate
                 label={delivery.label}
                 total={delivery.total}
                 hue={delivery.hue}
-                detail={`${plural(delivery.count, "pedido", "pedidos")} · ${pctText(delivery.share)} do mês`}
+                detail={`${plural(delivery.count, "pedido", "pedidos")} · ${pctText(delivery.share)} do total`}
                 onClick={() => onNavigate("radar")}
               />
             )}
@@ -1155,7 +1155,7 @@ function GroupsCard({ summary, onNavigate }: { summary: MonthSummary; onNavigate
                 label={ride.label}
                 total={ride.total}
                 hue={ride.hue}
-                detail={`${plural(ride.count, "corrida", "corridas")} · ${pctText(ride.share)} do mês`}
+                detail={`${plural(ride.count, "corrida", "corridas")} · ${pctText(ride.share)} do total`}
                 onClick={() => onNavigate("radar")}
               />
             )}
@@ -1166,7 +1166,7 @@ function GroupsCard({ summary, onNavigate }: { summary: MonthSummary; onNavigate
                 total={silly.total}
                 hue={340}
                 detail={`${plural(silly.count, "besteira", "besteiras")}${
-                  summary.expense > 0 ? ` · ${pctText(silly.total / summary.expense)} do mês` : ""
+                  summary.expense > 0 ? ` · ${pctText(silly.total / summary.expense)} do total` : ""
                 }`}
                 onClick={() => onNavigate("radar")}
               />

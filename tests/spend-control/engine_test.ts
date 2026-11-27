@@ -3,6 +3,8 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
   buildMonthSummary,
+  buildSummary,
+  rangeLabel,
   classifyTransaction,
   dayOfMonth,
   detectSilly,
@@ -1024,4 +1026,43 @@ Deno.test("fatura aberta = lançamentos pendentes do cartão (não o saldo compr
   assertEquals(inv.dueDate, "2026-12-10");
   assertEquals(inv.closingDate, "2026-12-03");
   assertEquals(inv.openItems.length, 2);
+});
+
+Deno.test("período livre: dias, totais, orçamento proporcional e rótulo", () => {
+  const txs = [
+    tx({ date: "2026-11-03", amount: 50 }),
+    tx({ date: "2026-11-04", amount: 20 }),
+    tx({ date: "2026-12-02", amount: 30 }),
+    tx({ date: "2026-10-30", amount: 999 }), // fora
+  ];
+  const s = buildSummary(input({ transactions: txs, today: "2026-12-10" }), { range: { from: "2026-11-04", to: "2026-12-03" } });
+  assertEquals(s.days.length, 30);
+  assertEquals(s.days[0]?.date, "2026-11-04");
+  assertEquals(s.days.at(-1)?.date, "2026-12-03");
+  assertEquals(s.expense, 50);
+  assertEquals(s.isFullMonth, false);
+  assertEquals(s.label, "04 nov – 03 dez");
+  // 27 dias de novembro (de 30) + 3 de dezembro (de 31) do orçamento de 1500
+  assertEquals(s.relationship.budget, Math.round((1500 * 27 / 30 + 1500 * 3 / 31) * 100) / 100);
+  assertEquals(s.cumulative[0]?.day, 1);
+  assertEquals(rangeLabel({ from: "2026-11-01", to: "2026-11-30" }), "novembro de 2026");
+});
+
+Deno.test("filtro de contas: só o cartão, ou só manuais", () => {
+  const card = account({ id: "card", type: "CREDIT", name: "PicPay" });
+  const bank = account({ id: "bank", type: "BANK", name: "Itaú" });
+  const txs = [
+    tx({ bank_account_id: "card", amount: 40, description: "UBER *TRIP" }),
+    tx({ bank_account_id: "bank", amount: 25, description: "UBER *TRIP" }),
+    tx({ amount: 7, description: "Pão" }),
+  ];
+  const base = input({ accounts: [card, bank], transactions: txs });
+  const onlyCard = buildSummary(base, { range: { from: "2026-11-01", to: "2026-11-30" }, accounts: { accountIds: ["card"], includeManual: false } });
+  assertEquals(onlyCard.expense, 40);
+  assertEquals(onlyCard.ride?.total, 40);
+  const manual = buildSummary(base, { range: { from: "2026-11-01", to: "2026-11-30" }, accounts: { accountIds: [], includeManual: true } });
+  assertEquals(manual.expense, 7);
+  const all = buildSummary(base, { range: { from: "2026-11-01", to: "2026-11-30" }, accounts: null });
+  assertEquals(all.expense, 72);
+  assertEquals(all.ride?.total, 65);
 });
