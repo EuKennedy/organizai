@@ -89,3 +89,32 @@ Deno.test("categoria pela descrição", () => {
   assertEquals(categorizeDescription("MERCADO LIVRE"), "Compras");
   assertEquals(categorizeDescription("XYZ"), "Outros");
 });
+
+Deno.test("texto copiado do print do app (blocos com mês por extenso e horário)", () => {
+  const text = `16:43
+Resumo de Fatura
+Cartão Principal R$ 731,78
+IFD*IFOOD
+23 NOV 2026 - 07:58:00
+R$ 5,95
+DL *99 RIDE
+20 NOV 2026 - 15:03:00
+R$ 12,70
+99FOOD
+*RESTAURANTE
+PONTO
+20 NOV 2026 - 13:22:00
+R$ 18,98
+99FOOD *BURGER KING - BIA R$ 28,98
+19 NOV 2026 - 19:46:00
+Pagar Fatura`;
+  const rows = parseInvoice(text, { dueDate: "2026-12-10" });
+  assertEquals(rows.length, 4);
+  assertEquals(rows[0]?.description, "IFD*IFOOD");
+  assertEquals(rows[0]?.date, "2026-11-23");
+  assertEquals(rows[0]?.time, "07:58");
+  assertEquals(rows[2]?.description, "99FOOD *RESTAURANTE PONTO");
+  assertEquals(rows[2]?.amount, 18.98);
+  assertEquals(rows[3]?.amount, 28.98);
+  assertEquals(rows[3]?.description, "99FOOD *BURGER KING - BIA");
+});

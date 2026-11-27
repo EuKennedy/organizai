@@ -425,13 +425,19 @@ function ImportFlow({
               )}
             </div>
           ) : (
+            <>
+            <p className="text-[11px] text-muted-foreground">
+              Sem arquivo? Tire print da fatura no app do cartão, abra o print, segure o dedo no texto, toque em
+              "Selecionar tudo" e "Copiar", e cole aqui. Dá pra colar vários prints, um embaixo do outro.
+            </p>
             <Textarea
               value={pasted}
               onChange={(e) => setPasted(e.target.value)}
               rows={8}
-              placeholder={"Cole as linhas da fatura, ex.:\n12/11 UBER *TRIP 23,90\n13/11 IFOOD *LANCHE 45,00"}
+              placeholder={"Cole o texto da fatura. Funciona com:\n12/11 UBER *TRIP 23,90\nou do app do cartão:\nIFD*IFOOD\n23 NOV 2026 - 07:58:00\nR$ 5,95"}
               className="font-mono text-[13px]"
             />
+            </>
           )}
 
           <button type="button" onClick={() => void read()} disabled={busy} className={cn(btnPrimary, "w-full")}>

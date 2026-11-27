@@ -21,6 +21,8 @@ export interface ParsedLine {
   kind: ParsedKind;
   /** "2/10" quando a linha é parcela */
   installment: string | null;
+  /** "HH:MM" quando a fatura mostra o horário */
+  time?: string | null;
   /** id estável pra não importar duas vezes */
   fingerprint: string;
 }
@@ -36,7 +38,7 @@ export interface ParseOptions {
 const PAYMENT_RE = /pagamento|pgto|pag\.? fatura|pagto|debito automatico|deb\.? aut/i;
 const CREDIT_RE = /estorno|credito|crédito|reembolso|cancelamento|devolu|cashback|ajuste a credito/i;
 const SKIP_RE =
-  /^(total|subtotal|saldo|limite|valor (total|minimo|mínimo)|pagamento minimo|pagamento mínimo|encargos|juros|iof total|vencimento|fatura|resumo|lancamentos|lançamentos|data|descri)/i;
+  /^(total|subtotal|saldo|limite|valor (total|minimo|mínimo)|pagamento minimo|pagamento mínimo|encargos|juros|iof total|vencimento|fatura|resumo|lancamentos|lançamentos|data|descri|cart[aã]o principal|cart[aã]o adicional|pagar fatura)/i;
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -123,7 +125,7 @@ function finalize(lines: Array<Omit<ParsedLine, "fingerprint"> & { externalId?: 
   // Mesma compra repetida no mesmo dia (2 cafés de R$ 5): o índice entra no id.
   const seen = new Map<string, number>();
   return lines.map((l) => {
-    const base = [l.date, l.amount.toFixed(2), l.description, l.installment, l.kind].join("|");
+    const base = [l.date, l.time ?? "", l.amount.toFixed(2), l.description, l.installment, l.kind].join("|");
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     const fingerprint = l.externalId ? `ofx-${l.externalId}` : fingerprintOf([base, n]);
@@ -133,6 +135,7 @@ function finalize(lines: Array<Omit<ParsedLine, "fingerprint"> & { externalId?: 
       amount: l.amount,
       kind: l.kind,
       installment: l.installment,
+      time: l.time ?? null,
       fingerprint,
     };
   });
@@ -173,6 +176,89 @@ export function parseInvoiceText(text: string, options: ParseOptions): ParsedLin
       description: inst.description,
       amount: Math.round(Math.abs(signed) * 100) / 100,
       kind: classify(inst.description, signed),
+      installment: inst.installment,
+    });
+  }
+  return finalize(out);
+}
+
+// ---------------------------------------------------------------------------
+// Texto em blocos (app do cartão / "Texto ao Vivo" do iPhone num print):
+//   IFD*IFOOD
+//   23 NOV 2026 - 07:58:00
+//   R$ 5,95
+// ---------------------------------------------------------------------------
+const MONTHS: Record<string, number> = {
+  jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12,
+  feb: 2, apr: 4, may: 5, aug: 8, sep: 9, oct: 10, dec: 12,
+};
+const NAMED_DATE = /\b(\d{1,2})\s*(?:de\s+)?(jan|fev|feb|mar|abr|apr|mai|may|jun|jul|ago|aug|set|sep|out|oct|nov|dez|dec)[a-zç.]*\s*(?:de\s+)?(\d{4})?(?:\s*[-–,às]*\s*(\d{1,2}):(\d{2})(?::\d{2})?)?/i;
+const AMOUNT_ANY = /(-?\s*R\$\s*-?\d{1,3}(?:\.\d{3})*,\d{2}|-?\d{1,3}(?:\.\d{3})*,\d{2})/;
+
+export function parseInvoiceBlocks(text: string, options: ParseOptions): ParsedLine[] {
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/\u00a0/g, " ").trim()).filter(Boolean);
+  type Draft = { date: string; time: string | null; description: string; signed: number | null };
+  const drafts: Draft[] = [];
+  let buffer: string[] = [];
+  let pendingAmount: number | null = null;
+
+  const takeAmount = (line: string): { rest: string; amount: number | null } => {
+    const m = line.match(AMOUNT_ANY);
+    if (!m || m.index === undefined) return { rest: line, amount: null };
+    const amount = parseBRLAmount(m[1] ?? "");
+    return { rest: cleanDescription(line.slice(0, m.index) + " " + line.slice(m.index + m[0].length)), amount };
+  };
+
+  for (const line of lines) {
+    const named = line.match(NAMED_DATE);
+    if (named && named.index !== undefined) {
+      const month = MONTHS[(named[2] ?? "").toLowerCase().slice(0, 3)];
+      const date = month ? resolveDate(Number(named[1]), month, named[3] ? Number(named[3]) : null, options.dueDate) : null;
+      if (date) {
+        // texto antes da data na mesma linha também é descrição
+        const before = cleanDescription(line.slice(0, named.index));
+        const after = line.slice(named.index + named[0].length);
+        if (before) buffer.push(before);
+        let amount = pendingAmount;
+        const descParts: string[] = [];
+        for (const part of buffer) {
+          const t = takeAmount(part);
+          if (t.amount !== null && amount === null) amount = t.amount;
+          if (t.rest) descParts.push(t.rest);
+        }
+        const tail = takeAmount(after);
+        if (tail.amount !== null && amount === null) amount = tail.amount;
+        const time = named[4] && named[5] ? `${pad2(Number(named[4]))}:${named[5]}` : null;
+        drafts.push({ date, time, description: cleanDescription(descParts.join(" ")), signed: amount });
+        buffer = [];
+        pendingAmount = null;
+        continue;
+      }
+    }
+    const t = takeAmount(line);
+    const last = drafts[drafts.length - 1];
+    if (t.amount !== null && !t.rest) {
+      // linha só com valor: completa o último lançamento ou guarda pro próximo
+      if (last && last.signed === null) last.signed = t.amount;
+      else pendingAmount = t.amount;
+      continue;
+    }
+    if (SKIP_RE.test(line)) continue;
+    // lixo de print: hora da barra de status ("16:43"), bateria ("91"), "agora"
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(line) || /^\d{1,3}%?$/.test(line) || /^agora$/i.test(line)) continue;
+    buffer.push(line);
+  }
+
+  const out: Array<Omit<ParsedLine, "fingerprint">> = [];
+  for (const d of drafts) {
+    if (d.signed === null || d.signed === 0 || !d.description || SKIP_RE.test(d.description)) continue;
+    const inst = extractInstallment(d.description);
+    out.push({
+      date: d.date,
+      time: d.time,
+      description: inst.description,
+      amount: Math.round(Math.abs(d.signed) * 100) / 100,
+      kind: classify(inst.description, d.signed),
       installment: inst.installment,
     });
   }
@@ -308,9 +394,12 @@ export function parseInvoice(text: string, options: ParseOptions, hint?: "ofx" |
   if (kind === "ofx") return parseInvoiceOfx(text, options);
   if (kind === "csv") {
     const rows = parseInvoiceCsv(text, options);
-    return rows.length > 0 ? rows : parseInvoiceText(text, options);
+    if (rows.length > 0) return rows;
   }
-  return parseInvoiceText(text, options);
+  // Texto: tenta "dd/mm DESCRIÇÃO VALOR" e o formato em blocos do app; fica com o que achou mais.
+  const byLine = parseInvoiceText(text, options);
+  const byBlock = parseInvoiceBlocks(text, options);
+  return byBlock.length > byLine.length ? byBlock : byLine;
 }
 
 export function summarizeParsed(lines: ParsedLine[]): { expenses: number; credits: number; payments: number; total: number } {

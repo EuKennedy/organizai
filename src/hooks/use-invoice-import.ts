@@ -116,6 +116,7 @@ export function useInvoiceImport() {
           date: line.date,
           status: "posted",
           installment: line.installment,
+          occurred_at: line.time ? `${line.date}T${line.time}:00-03:00` : null,
         }));
 
       for (let i = 0; i < rows.length; i += CHUNK) {
