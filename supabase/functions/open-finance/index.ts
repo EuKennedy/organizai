@@ -56,7 +56,7 @@ const admin: any = createClient(SUPABASE_URL, SERVICE_KEY, {
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-device-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-device-type, x-private-token",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -243,6 +243,23 @@ async function requireUser(req: Request): Promise<Caller> {
     .eq("user_id", data.user.id)
     .maybeSingle();
   if (!member?.couple_id) throw new HttpError(403, "Usuário sem casal");
+
+  // Finanças ficam atrás do cofre privado (Face ID). Ver migration v19.
+  const privateToken = req.headers.get("x-private-token") ?? "";
+  if (privateToken.length < 32 || privateToken.length > 200) throw new HttpError(423, "PRIVATE_LOCKED");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(privateToken));
+  const tokenHash = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const { data: session } = await admin
+    .from("private_sessions")
+    .select("id")
+    .eq("token_hash", tokenHash)
+    .eq("couple_id", member.couple_id)
+    .gt("expires_at", new Date().toISOString())
+    .maybeSingle();
+  if (!session) throw new HttpError(423, "PRIVATE_LOCKED");
+
   return { userId: data.user.id, coupleId: member.couple_id };
 }
 
@@ -402,14 +419,25 @@ async function syncConnection(conn: ConnectionRow): Promise<SyncResult> {
       const seen = new Set(rows.map((r) => r.external_id));
       const { data: pending } = await admin
         .from("transactions")
-        .select("id, external_id")
+        .select("id, external_id, relationship, silly, note, user_edited")
         .eq("bank_account_id", local.id)
         .eq("source", "open_finance")
         .eq("status", "pending")
         .gte("date", dateFrom);
-      const stale = (pending ?? [])
-        .filter((p: { external_id: string }) => !seen.has(p.external_id))
-        .map((p: { id: string }) => p.id);
+      type PendingRow = {
+        id: string;
+        external_id: string;
+        relationship: boolean | null;
+        silly: boolean | null;
+        note: string | null;
+        user_edited: boolean | null;
+      };
+      // Pendente que o dono já marcou (relacionamento, besteira, nota, categoria)
+      // não é apagada: perder a marcação é pior que sobrar uma pendente.
+      const stale = ((pending ?? []) as PendingRow[])
+        .filter((p) => !seen.has(p.external_id))
+        .filter((p) => !p.relationship && p.silly === null && !p.note && !p.user_edited)
+        .map((p) => p.id);
       if (stale.length > 0) {
         await admin.from("transactions").delete().in("id", stale);
         result.removed += stale.length;
@@ -513,7 +541,10 @@ async function handleConfigure(body: { clientId?: string; clientSecret?: string 
 }
 
 async function handleConnectToken(caller: Caller, body: { itemId?: string }) {
-  const options: Record<string, unknown> = { clientUserId: caller.userId, avoidDuplicates: true };
+  // Sem avoidDuplicates: no MeuPluggy todos os bancos passam pela MESMA conta
+  // MeuPluggy, e a Pluggy recusaria o 2º banco (ex.: PicPay depois do Itaú)
+  // como "item duplicado".
+  const options: Record<string, unknown> = { clientUserId: caller.userId };
   const hook = await webhookUrl();
   if (hook) options.webhookUrl = hook;
 

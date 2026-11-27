@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { authStorage, AUTH_STORAGE_KEY, clearAuthStorage } from "@/lib/auth-storage";
 import { recordRecentInsert, TRACKED_TABLES } from "@/lib/recent-inserts";
+import { getPrivateToken } from "@/lib/private-token";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
@@ -90,7 +91,7 @@ function detectDeviceType(): "iphone" | "android" | "desktop" {
   if (/Android/.test(ua)) return "android";
   return "desktop";
 }
-const DEVICE_TYPE = detectDeviceType();
+export const DEVICE_TYPE = detectDeviceType();
 
 const customFetch: typeof fetch = async (input, init) => {
   const url = typeof input === "string" ? input : (input as Request).url;
@@ -101,6 +102,12 @@ const customFetch: typeof fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
     if (!headers.has("X-Device-Type")) {
       headers.set("X-Device-Type", DEVICE_TYPE);
+    }
+    // Cofre privado das finanças (migration v19): sem esse token as tabelas
+    // financeiras ficam invisíveis no banco.
+    const privateToken = getPrivateToken();
+    if (privateToken && !headers.has("x-private-token")) {
+      headers.set("x-private-token", privateToken);
     }
     init = { ...init, headers };
   }

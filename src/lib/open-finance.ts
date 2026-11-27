@@ -64,7 +64,8 @@ export async function openPluggyConnect(opts: {
   updateItem?: string;
   theme?: "light" | "dark";
   onSuccess: (itemId: string) => void | Promise<void>;
-  onError?: (message: string, code?: string) => void;
+  /** itemId vem quando o item foi criado mas ficou pendente (ex.: autorização no app do banco). */
+  onError?: (message: string, code?: string, itemId?: string) => void;
   onClose?: () => void;
 }): Promise<void> {
   const { PluggyConnect } = await import("pluggy-connect-sdk");
@@ -79,7 +80,7 @@ export async function openPluggyConnect(opts: {
     onSuccess: async ({ item }) => {
       await opts.onSuccess(item.id);
     },
-    onError: ({ message, code }) => opts.onError?.(message, code),
+    onError: ({ message, code, data }) => opts.onError?.(message, code, data?.item?.id),
     onClose: () => opts.onClose?.(),
   });
   await widget.init();

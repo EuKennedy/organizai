@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import { setPrivateToken } from "@/lib/private-token";
 import { clearAuthStorage } from "@/lib/auth-storage";
 
 interface AuthContextType {
@@ -154,6 +155,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    // Sair da conta também fecha o cofre das finanças neste aparelho.
+    setPrivateToken(null);
     try {
       await withTimeout(supabase.auth.signOut(), SIGNIN_TIMEOUT_MS, "signOut");
     } catch (err) {

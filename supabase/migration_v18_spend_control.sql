@@ -35,7 +35,7 @@ create table if not exists public.spend_settings (
   leisure_monthly_budget numeric(10,2) not null default 0,
   -- categorias que NÃO contam no limite diário (contas fixas etc.)
   daily_limit_excluded_categories text[] not null
-    default '{Moradia,Taxas,Investimentos,Transferencias,Educacao,Saude,Assinaturas,Servicos}',
+    default '{Moradia,Taxas,Investimentos,Educacao,Saude,Assinaturas,Servicos}',
   updated_at timestamptz not null default now()
 );
 

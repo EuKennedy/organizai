@@ -93,12 +93,22 @@ export function BankConnections({
             toast.error(err instanceof Error ? err.message : "Erro ao registrar conexão", { id });
           }
         },
-        onError: (message, code) => {
+        onError: (message, code, itemId) => {
           if (code === "CONNECT_EMBED_ORIGIN_NOT_ALLOWED") {
             toast.error("Domínio não autorizado no painel da Pluggy (Connect → allowed origins).");
-          } else if (message) {
-            toast.error(message);
+            return;
           }
+          if (itemId) {
+            // Item criado mas pendente (ex.: falta autorizar no app do banco):
+            // registra mesmo assim; a sync diária termina de trazer os dados.
+            void openFinance
+              .registerItem(itemId)
+              .then(() => onChanged())
+              .then(() => toast.message("Conexão criada. Se o banco pediu autorização no app, conclua lá e toque em Sincronizar."))
+              .catch((err) => toast.error(err instanceof Error ? err.message : "Erro ao registrar conexão"));
+            return;
+          }
+          if (message) toast.error(message);
         },
       });
     } catch (err) {

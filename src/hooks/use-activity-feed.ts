@@ -26,9 +26,9 @@ const TABLES: TableQuery[] = [
   { table: "gallery_albums", kind: "gallery_albums", select: "id,name,created_at,updated_at,created_device", url: () => "/gallery", timestampField: "updated_at" },
   { table: "gallery_photos", kind: "gallery_photos", select: "id,album_id,caption,created_at,created_device", url: (r) => `/gallery/${(r as { album_id?: string }).album_id ?? ""}` },
   { table: "letters", kind: "letters", select: "id,title,unlock_at,created_at,updated_at,created_device", url: () => "/letters", timestampField: "updated_at" },
-  { table: "transactions", kind: "transactions", select: "id,amount,category,type,date,created_at,created_device", url: () => "/expenses", eq: ["source", "manual"] },
-  { table: "financial_goals", kind: "financial_goals", select: "id,name,created_at,updated_at,created_device", url: () => "/goals", timestampField: "updated_at" },
-  { table: "goal_deposits", kind: "goal_deposits", select: "id,amount,goal_id,created_at,created_device", url: () => "/goals" },
+  { table: "transactions", kind: "transactions", select: "id,amount,category,type,date,created_at,created_device", url: () => "/controle?aba=statement", eq: ["source", "manual"] },
+  { table: "financial_goals", kind: "financial_goals", select: "id,name,created_at,updated_at,created_device", url: () => "/controle?aba=goals", timestampField: "updated_at" },
+  { table: "goal_deposits", kind: "goal_deposits", select: "id,amount,goal_id,created_at,created_device", url: () => "/controle?aba=goals" },
 ];
 
 const PER_TABLE_LIMIT = 8;

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
 import { LoginPage } from "@/pages/login";
@@ -5,8 +6,6 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { MoviesPage } from "@/pages/movies";
 import { SeriesPage } from "@/pages/series";
 import { DatesPage } from "@/pages/dates";
-import { ExpensesPage } from "@/pages/expenses";
-import { GoalsPage } from "@/pages/goals";
 import { MimosPage } from "@/pages/mimos";
 import { WishlistPage } from "@/pages/wishlist";
 import { BabyNamesPage } from "@/pages/baby-names";
@@ -15,6 +14,14 @@ import { GalleryAlbumPage } from "@/pages/gallery-album";
 import { LettersPage } from "@/pages/letters";
 import { HomePage } from "@/pages/home";
 import { SettingsPage } from "@/pages/settings";
+import { SpendControlPage } from "@/pages/spend-control";
+import { PrivateGate } from "@/components/private/private-gate";
+
+// Prévia com dados de demonstração — só existe em desenvolvimento. O import
+// dinâmico atrás de import.meta.env.DEV some do bundle de produção.
+const SpendControlPreview = import.meta.env.DEV
+  ? lazy(() => import("@/pages/spend-control-preview"))
+  : null;
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -46,6 +53,16 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      {SpendControlPreview && (
+        <Route
+          path="/__preview/controle"
+          element={
+            <Suspense fallback={null}>
+              <SpendControlPreview />
+            </Suspense>
+          }
+        />
+      )}
       <Route
         path="/*"
         element={
@@ -54,6 +71,14 @@ export function App() {
               <Routes>
                 <Route path="/" element={<Navigate to="/home" replace />} />
                 <Route path="/home" element={<HomePage />} />
+                <Route
+                  path="/controle"
+                  element={
+                    <PrivateGate>
+                      <SpendControlPage />
+                    </PrivateGate>
+                  }
+                />
                 <Route path="/movies" element={<MoviesPage />} />
                 <Route path="/series" element={<SeriesPage />} />
                 <Route path="/dates" element={<DatesPage />} />
@@ -63,10 +88,10 @@ export function App() {
                 <Route path="/gallery" element={<GalleryPage />} />
                 <Route path="/gallery/:id" element={<GalleryAlbumPage />} />
                 <Route path="/letters" element={<LettersPage />} />
-                <Route path="/expenses" element={<ExpensesPage />} />
-                <Route path="/goals" element={<GoalsPage />} />
+                <Route path="/expenses" element={<Navigate to="/controle?aba=cards" replace />} />
+                <Route path="/goals" element={<Navigate to="/controle?aba=goals" replace />} />
                 <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/finance" element={<Navigate to="/expenses" replace />} />
+                <Route path="/finance" element={<Navigate to="/controle" replace />} />
               </Routes>
             </AppLayout>
           </ProtectedRoute>

@@ -165,7 +165,7 @@ export function useGoals() {
     await fetchAll();
   };
 
-  const addDeposit = async (goalId: string, amount: number, note?: string) => {
+  const addDeposit = async (goalId: string, amount: number, note?: string, createdAt?: string) => {
     if (!user || !couple) throw new Error("Não autenticado");
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new Error("Valor inválido");
@@ -180,6 +180,7 @@ export function useGoals() {
       goal_id: goalId,
       amount,
       note: note?.trim() || null,
+      ...(createdAt ? { created_at: createdAt } : {}),
     });
     if (insertError) throw new Error(insertError.message);
 
