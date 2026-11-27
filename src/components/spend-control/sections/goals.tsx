@@ -7,10 +7,12 @@
  *
  * "Guardado no mês" é só o que o dono informa (padrão R$ 0).
  */
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
+  ExternalLink,
+  Link2,
   Loader2,
   Pencil,
   PiggyBank,
@@ -26,7 +28,7 @@ import { Input } from "@/components/ui/input";
 import { EmptyGlass, GlassBadge, GlassCard, NeonNumber, ProgressBar, SectionTitle } from "@/components/spend-control/glass";
 import { formatBRL, monthLabel } from "@/lib/spend-control/engine";
 import { errorMessage, parseMoney } from "@/lib/spend-control/input";
-import type { NewGoalItem, SectionProps, SpendControlApi } from "@/lib/spend-control/types";
+import type { NewGoalItem, SectionProps, SpendControlApi, WishlistCategoryOption } from "@/lib/spend-control/types";
 import type { FinancialGoal, GoalDeposit, GoalItem } from "@/types";
 import { btnPrimarySm, btnSecondarySm } from "@/lib/ui";
 import { cn } from "@/lib/utils";
@@ -58,6 +60,50 @@ function toInput(n: number): string {
 function goalTarget(goal: FinancialGoal, items: GoalItem[]): number {
   if (goal.target_mode === "sum") return round2(items.reduce((s, i) => s + Number(i.target_amount), 0));
   return Number(goal.target_amount) || 0;
+}
+
+/**
+ * Progresso real da meta: submeta riscada (já comprada) conta como resolvida;
+ * o dinheiro guardado cobre o resto. O que foi guardado numa submeta que já
+ * foi comprada é considerado gasto nela (não conta duas vezes).
+ */
+function goalProgress(goal: FinancialGoal, items: GoalItem[]) {
+  const target = goalTarget(goal, items);
+  const saved = Number(goal.current_amount) || 0;
+  const done = items.filter((i) => i.done);
+  const bought = round2(done.reduce((s, i) => s + (Number(i.target_amount) || 0), 0));
+  const usedFromSaved = done.reduce((s, i) => s + (Number(i.current_amount) || 0), 0);
+  const free = round2(Math.max(saved - usedFromSaved, 0));
+  const covered = round2(bought + free);
+  return { target, saved, bought, free, covered, remaining: round2(Math.max(target - covered, 0)) };
+}
+
+/** Só http(s): link e foto vêm da Lista, digitados por alguém. */
+function safeUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const u = url.trim();
+  return /^https?:\/\//i.test(u) ? u : null;
+}
+
+interface ItemGroup {
+  key: string;
+  label: string | null;
+  items: GoalItem[];
+}
+
+/** Agrupa as submetas por cômodo (na ordem em que aparecem). */
+function groupItems(items: GoalItem[]): ItemGroup[] {
+  if (!items.some((i) => i.section)) return [{ key: "all", label: null, items }];
+  const map = new Map<string, ItemGroup>();
+  for (const i of items) {
+    const label = i.section?.trim() || "Outros";
+    const g = map.get(label);
+    if (g) g.items.push(i);
+    else map.set(label, { key: label, label, items: [i] });
+  }
+  const groups = [...map.values()];
+  // "Outros" (submetas digitadas na mão) por último
+  return [...groups.filter((g) => g.label !== "Outros"), ...groups.filter((g) => g.label === "Outros")];
 }
 
 function pct(current: number, target: number): number {
@@ -404,6 +450,28 @@ function DepositForm({
 // ---------------------------------------------------------------------------
 // Submeta
 // ---------------------------------------------------------------------------
+function ItemThumb({ item }: { item: GoalItem }) {
+  const src = safeUrl(item.image_url);
+  const [broken, setBroken] = useState(false);
+  if (src && !broken) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        className={cn("size-10 shrink-0 rounded-lg bg-white object-contain", item.done && "opacity-60")}
+      />
+    );
+  }
+  return (
+    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-lg leading-none" aria-hidden>
+      {item.emoji ?? "📦"}
+    </span>
+  );
+}
+
 function ItemRow({
   item,
   api,
@@ -419,6 +487,8 @@ function ItemRow({
   const target = Number(item.target_amount) || 0;
   const current = Number(item.current_amount) || 0;
   const complete = item.done || (target > 0 && current >= target - EPS);
+  const link = safeUrl(item.link);
+  const fromList = Boolean(item.wishlist_item_id);
 
   async function run(task: () => Promise<void>, ok?: string) {
     try {
@@ -448,7 +518,7 @@ function ItemRow({
               if (value === null) throw new Error("Valor inválido.");
               await api.updateGoalItem(item.id, { name: name.trim(), target_amount: value });
               setEditing(false);
-            })
+            }, fromList ? "Salvo aqui e na Lista" : undefined)
           }
         >
           <Check className="size-4" aria-hidden />
@@ -458,7 +528,10 @@ function ItemRow({
           className={iconBtn}
           aria-label="Apagar submeta"
           onClick={() => {
-            if (window.confirm(`Apagar a submeta "${item.name}"? O que já foi guardado nela continua na meta.`)) {
+            const msg = fromList
+              ? `Tirar "${item.name}" da meta? Ele continua na Lista — se mexer nele lá, ele volta pra cá. Pra sumir de vez, apague ou marque "desistido" na Lista.`
+              : `Apagar a submeta "${item.name}"? O que já foi guardado nela continua na meta.`;
+            if (window.confirm(msg)) {
               void run(() => api.deleteGoalItem(item.id), "Submeta apagada");
             }
           }}
@@ -469,12 +542,27 @@ function ItemRow({
     );
   }
 
+  const subtitle = item.done
+    ? target > 0
+      ? `comprado · ${formatBRL(target)}`
+      : "já comprado"
+    : target > 0
+      ? current > 0
+        ? `${formatBRL(current)} de ${formatBRL(target)}`
+        : formatBRL(target)
+      : "sem preço ainda";
+
   return (
     <li className={cn("rounded-xl p-2 transition-colors", complete ? "bg-[color-mix(in_oklab,var(--sc-ok)_12%,transparent)]" : "hover:bg-muted/30")}>
       <div className="flex items-center gap-2.5">
         <button
           type="button"
-          onClick={() => void run(() => api.updateGoalItem(item.id, { done: !item.done }), item.done ? undefined : `${item.emoji ?? ""} ${item.name} riscado da lista!`)}
+          onClick={() =>
+            void run(
+              () => api.updateGoalItem(item.id, { done: !item.done }),
+              item.done ? undefined : `${item.emoji ?? ""} ${item.name} riscado${fromList ? " (aqui e na Lista)" : " da lista"}!`
+            )
+          }
           aria-pressed={item.done}
           aria-label={item.done ? `Desmarcar ${item.name}` : `Marcar ${item.name} como comprado`}
           className={cn(
@@ -484,15 +572,23 @@ function ItemRow({
         >
           {item.done && <Check className="size-4" aria-hidden />}
         </button>
-        <span className="text-lg leading-none" aria-hidden>
-          {item.emoji ?? "📦"}
-        </span>
+        <ItemThumb item={item} />
         <span className="min-w-0 flex-1">
           <span className={cn("block truncate text-sm font-medium", item.done && "text-muted-foreground line-through")}>{item.name}</span>
-          <span className="sc-num block truncate text-[11px] text-muted-foreground">
-            {formatBRL(current)} de {formatBRL(target)}
-          </span>
+          <span className="sc-num block truncate text-[11px] text-muted-foreground">{subtitle}</span>
         </span>
+        {link && (
+          <a
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={iconBtn}
+            aria-label={`Abrir o link de ${item.name}`}
+            title="Abrir o produto"
+          >
+            <ExternalLink className="size-3.5" aria-hidden />
+          </a>
+        )}
         {!item.done && (
           <button type="button" onClick={() => onSave(item.id)} className={cn(btnSecondarySm, "min-h-9 px-2.5")} aria-label={`Guardar em ${item.name}`}>
             <PiggyBank className="size-3.5" aria-hidden />
@@ -502,8 +598,8 @@ function ItemRow({
           <Pencil className="size-3.5" aria-hidden />
         </button>
       </div>
-      {target > 0 && !item.done && (
-        <div className="mt-1.5 pl-[4.25rem] pr-1">
+      {target > 0 && !item.done && current > 0 && (
+        <div className="mt-1.5 pl-[5.75rem] pr-1">
           <ProgressBar
             value={current}
             max={target}
@@ -516,6 +612,51 @@ function ItemRow({
         </div>
       )}
     </li>
+  );
+}
+
+/** Um cômodo (ou grupo) de submetas, recolhível. */
+function ItemGroupBlock({
+  group,
+  api,
+  defaultOpen,
+  onSave,
+}: {
+  group: ItemGroup;
+  api: SpendControlApi;
+  defaultOpen: boolean;
+  onSave: (itemId: string) => void;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const list = (
+    <ul className="space-y-1">
+      {group.items.map((item) => (
+        <ItemRow key={item.id} item={item} api={api} onSave={onSave} />
+      ))}
+    </ul>
+  );
+  if (!group.label) return list;
+
+  const done = group.items.filter((i) => i.done).length;
+  const left = round2(group.items.filter((i) => !i.done).reduce((s, i) => s + (Number(i.target_amount) || 0), 0));
+  const all = done === group.items.length;
+  return (
+    <section className="rounded-2xl border border-border/40">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex min-h-11 w-full items-center gap-2 rounded-2xl px-3 py-2 text-left hover:bg-muted/30"
+      >
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{group.label}</span>
+        <span className={cn("sc-num shrink-0 text-[11px]", all ? "text-[var(--sc-ok)]" : "text-muted-foreground")}>
+          {done}/{group.items.length}
+          {all ? " · tudo comprado" : left > 0 ? ` · faltam ${formatBRL(left)}` : ""}
+        </span>
+        <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && <div className="px-1 pb-1">{list}</div>}
+    </section>
   );
 }
 
@@ -592,11 +733,36 @@ function GoalEditor({
   const [total, setTotal] = useState(toInput(Number(goal.target_amount)));
   const [deadline, setDeadline] = useState(goal.deadline?.slice(0, 10) ?? "");
   const [busy, setBusy] = useState(false);
+  const [cats, setCats] = useState<WishlistCategoryOption[] | null>(null);
+  const [follow, setFollow] = useState<string[]>(goal.wishlist_categories ?? []);
+  const listCats = api.listWishlistCategories;
+
+  useEffect(() => {
+    if (cats !== null) return;
+    let alive = true;
+    listCats()
+      .then((c) => {
+        if (alive) setCats(c);
+      })
+      .catch(() => {
+        if (alive) setCats([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cats, listCats]);
 
   async function save() {
     if (!name.trim()) return toast.error("Dá um nome pra meta.");
     const value = parseMoney(total);
     if (mode === "manual" && (value === null || value <= 0)) return toast.error("Coloca o valor total da meta.");
+    const was = goal.wishlist_categories ?? [];
+    const linkChanged = [...was].sort().join(",") !== [...follow].sort().join(",");
+    const removed = was.filter((c) => !follow.includes(c));
+    if (removed.length > 0) {
+      const names = removed.map((v) => cats?.find((c) => c.value === v)?.label ?? v).join(", ");
+      if (!window.confirm(`Parar de puxar ${names} da Lista? As submetas desses itens saem da meta (as que já têm dinheiro guardado ficam). A Lista não muda.`)) return;
+    }
     setBusy(true);
     try {
       await api.updateGoal(goal.id, {
@@ -606,6 +772,10 @@ function GoalEditor({
         deadline: deadline || null,
         ...(mode === "manual" && value !== null ? { target_amount: value } : {}),
       });
+      if (linkChanged) {
+        const added = await api.linkGoalToWishlist(goal.id, follow);
+        toast.success(added > 0 ? `${added} ${added === 1 ? "item da Lista virou submeta" : "itens da Lista viraram submetas"}` : "Ligação com a Lista atualizada");
+      }
       onClose();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -651,6 +821,44 @@ function GoalEditor({
         <span className="mb-1 block text-[11px] text-muted-foreground">Prazo (opcional)</span>
         <Input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className="h-10" />
       </label>
+      <div>
+        <span className="mb-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+          <Link2 className="size-3" aria-hidden /> Puxar itens da Lista
+        </span>
+        {cats === null ? (
+          <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Carregando categorias da Lista" />
+        ) : cats.length === 0 ? (
+          <p className="text-[11px] text-muted-foreground">A Lista ainda não tem categorias.</p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {cats.map((c) => {
+              const on = follow.includes(c.value);
+              return (
+                <button
+                  key={c.value}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setFollow((f) => (on ? f.filter((v) => v !== c.value) : [...f, c.value]))}
+                  className={cn(
+                    "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
+                    on
+                      ? "border-[var(--sc-neon)] bg-[var(--sc-neon-soft)] text-foreground"
+                      : "border-border/60 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span aria-hidden>{c.emoji}</span>
+                  {c.label}
+                  <span className="sc-num opacity-70">{c.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          Os itens dessas categorias viram submetas com link e foto, e item novo na Lista entra sozinho. Riscou aqui, fica
+          comprado na Lista — e vice-versa.
+        </p>
+      </div>
       <div className="flex flex-wrap justify-between gap-2">
         <button type="button" onClick={() => void remove()} disabled={busy} className={cn(btnSecondarySm, "min-h-10 text-[var(--sc-bad)]")}>
           <Trash2 className="size-3.5" aria-hidden /> Apagar meta
@@ -687,12 +895,14 @@ function GoalCard({
   const [editing, setEditing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const target = goalTarget(goal, items);
-  const current = Number(goal.current_amount) || 0;
-  const remaining = Math.max(target - current, 0);
+  const prog = goalProgress(goal, items);
+  const { target, remaining } = prog;
+  const current = prog.covered;
   const progress = pct(current, target);
   const complete = target > 0 && current >= target - EPS;
   const doneCount = items.filter((i) => i.done).length;
+  const groups = useMemo(() => groupItems(items), [items]);
+  const linked = (goal.wishlist_categories?.length ?? 0) > 0;
   const dl = deadlineText(goal.deadline, today);
   const itemName = new Map(items.map((i) => [i.id, `${i.emoji ?? ""} ${i.name}`]));
 
@@ -712,6 +922,7 @@ function GoalCard({
               </span>
             )}
             {dl && <GlassBadge tone={dl === "prazo passou" ? "bad" : "neutral"}>{dl}</GlassBadge>}
+            {linked && <GlassBadge icon={<Link2 />}>ligada à Lista</GlassBadge>}
           </p>
         </div>
         <button type="button" onClick={() => setEditing((v) => !v)} className={iconBtn} aria-label={`Editar ${goal.name}`}>
@@ -723,6 +934,11 @@ function GoalCard({
         <div className="min-w-0">
           <NeonNumber value={current} className="sc-num block text-[clamp(1.6rem,7vw,2.25rem)] font-semibold leading-none" />
           <p className="sc-num mt-1 text-xs text-muted-foreground">de {formatBRL(target)}</p>
+          {prog.bought > 0 && (
+            <p className="sc-num mt-0.5 text-[11px] text-muted-foreground">
+              {formatBRL(prog.bought)} já comprado · {formatBRL(prog.free)} guardado
+            </p>
+          )}
         </div>
         <p className="sc-num text-right text-sm font-semibold">
           {complete ? (
@@ -747,11 +963,17 @@ function GoalCard({
       {editing && <GoalEditor goal={goal} items={items} api={api} onClose={() => setEditing(false)} />}
 
       {items.length > 0 && (
-        <ul className="mt-4 space-y-1">
-          {items.map((item) => (
-            <ItemRow key={item.id} item={item} api={api} onSave={(itemId) => setDepositFor({ itemId })} />
+        <div className="mt-4 space-y-2">
+          {groups.map((group) => (
+            <ItemGroupBlock
+              key={group.key}
+              group={group}
+              api={api}
+              defaultOpen={groups.length === 1 || items.length <= 10}
+              onSave={(itemId) => setDepositFor({ itemId })}
+            />
           ))}
-        </ul>
+        </div>
       )}
 
       {depositFor && (
@@ -905,8 +1127,10 @@ export function GoalsSection({ summary, api, month }: SectionProps) {
       [...api.goals].sort((a, b) => {
         const ia = api.itemsByGoal[a.id] ?? [];
         const ib = api.itemsByGoal[b.id] ?? [];
-        const ca = Number(a.current_amount) >= goalTarget(a, ia) - EPS ? 1 : 0;
-        const cb = Number(b.current_amount) >= goalTarget(b, ib) - EPS ? 1 : 0;
+        const pa = goalProgress(a, ia);
+        const pb = goalProgress(b, ib);
+        const ca = pa.target > 0 && pa.remaining <= EPS ? 1 : 0;
+        const cb = pb.target > 0 && pb.remaining <= EPS ? 1 : 0;
         return ca - cb || a.created_at.localeCompare(b.created_at);
       }),
     [api.goals, api.itemsByGoal],
@@ -915,11 +1139,14 @@ export function GoalsSection({ summary, api, month }: SectionProps) {
   const totals = useMemo(() => {
     let target = 0;
     let current = 0;
+    let bought = 0;
     for (const g of api.goals) {
-      target += goalTarget(g, api.itemsByGoal[g.id] ?? []);
-      current += Number(g.current_amount) || 0;
+      const p = goalProgress(g, api.itemsByGoal[g.id] ?? []);
+      target += p.target;
+      current += p.saved;
+      bought += p.bought;
     }
-    return { target: round2(target), current: round2(current) };
+    return { target: round2(target), current: round2(current), bought: round2(bought) };
   }, [api.goals, api.itemsByGoal]);
 
   let header: ReactNode = null;
@@ -927,7 +1154,13 @@ export function GoalsSection({ summary, api, month }: SectionProps) {
     header = (
       <p className="text-sm text-muted-foreground">
         <span className="sc-num font-semibold text-foreground">{formatBRL(totals.current)}</span> guardados de{" "}
-        <span className="sc-num">{formatBRL(totals.target)}</span> em {goals.length} meta{goals.length === 1 ? "" : "s"}.
+        <span className="sc-num">{formatBRL(totals.target)}</span> em {goals.length} meta{goals.length === 1 ? "" : "s"}
+        {totals.bought > 0 && (
+          <>
+            {" "}· <span className="sc-num">{formatBRL(totals.bought)}</span> já comprado
+          </>
+        )}
+        .
       </p>
     );
   }

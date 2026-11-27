@@ -26,6 +26,7 @@ import {
   type SpendInput,
   type SpendMonth,
   type SpendSettings,
+  type WishlistCategoryOption,
 } from "@/lib/spend-control/types";
 
 const SPEND_TABLES = ["spend_settings", "spend_months", "day_reviews", "leisure_plans", "card_bills"];
@@ -628,6 +629,31 @@ export function useSpendControl(): SpendControlApi {
     await latest.current.goalsApi.deleteGoalItem(id);
   }, []);
 
+  const listWishlistCategories = useCallback<SpendControlApi["listWishlistCategories"]>(async () => {
+    const [cats, items] = await Promise.all([
+      supabase.from("wishlist_categories").select("value,label,emoji").order("label"),
+      supabase.from("wishlist_items").select("category").neq("status", "desistido"),
+    ]);
+    if (cats.error) throw new Error(cats.error.message);
+    const counts = new Map<string, number>();
+    for (const r of (items.data ?? []) as { category: string }[]) counts.set(r.category, (counts.get(r.category) ?? 0) + 1);
+    const seen = new Set<string>();
+    const out: WishlistCategoryOption[] = [];
+    for (const c of (cats.data ?? []) as { value: string; label: string; emoji: string }[]) {
+      if (seen.has(c.value)) continue;
+      seen.add(c.value);
+      out.push({ ...c, count: counts.get(c.value) ?? 0 });
+    }
+    return out;
+  }, []);
+
+  const linkGoalToWishlist = useCallback<SpendControlApi["linkGoalToWishlist"]>(async (goalId, categories) => {
+    const { data, error } = await supabase.rpc("link_goal_to_wishlist", { p_goal: goalId, p_categories: categories });
+    if (error) throw new Error(error.message);
+    await latest.current.goalsApi.refetch();
+    return Number(data ?? 0);
+  }, []);
+
   const addDeposit = useCallback<SpendControlApi["addDeposit"]>(async (goalId, amount, note, month, itemId) => {
     await latest.current.goalsApi.addDeposit(goalId, amount, note, depositDateFor(month, todayInSaoPaulo()), itemId);
   }, []);
@@ -678,6 +704,8 @@ export function useSpendControl(): SpendControlApi {
     addGoalItem,
     updateGoalItem,
     deleteGoalItem,
+    listWishlistCategories,
+    linkGoalToWishlist,
     addDeposit,
     deleteDeposit,
     syncBank,

@@ -675,7 +675,7 @@ export function buildDemoGoals(today: string): FinancialGoal[] {
     created_at: at(created, "10:00"), updated_at: stamp,
   });
   return [
-    { ...goal(GOAL_HOME, "Morar juntos", "🏡", 20000, "2027-06-01", 3, "2026-11-01"), target_mode: "sum" },
+    { ...goal(GOAL_HOME, "Morar juntos", "🏡", 20000, "2027-06-01", 3, "2026-11-01"), target_mode: "sum", wishlist_categories: ["sala", "quarto", "cozinha"] },
     goal(GOAL_TRIP, "Viagem pra Gramado", "✈️", 6000, "2027-07-01", 3, "2026-08-01"),
     goal(GOAL_RESERVE, "Reserva de emergência", "🛟", 15000, null, 2, "2026-07-01"),
     goal(GOAL_RINGS, "Alianças", "💍", 3500, "2027-02-14", 3, "2026-09-01"),
@@ -684,18 +684,19 @@ export function buildDemoGoals(today: string): FinancialGoal[] {
 
 /** Submetas de demonstração ("Morar juntos": sofá, TV, cama…). */
 export function buildDemoItems(): GoalItem[] {
-  const item = (i: number, name: string, emoji: string, target: number, done = false): GoalItem => ({
+  const item = (i: number, name: string, emoji: string, target: number, section: string, done = false, link: string | null = null): GoalItem => ({
     id: `demo-item-${i}`, couple_id: DEMO_COUPLE, goal_id: GOAL_HOME, name, emoji, target_amount: target,
-    current_amount: 0, done, sort_order: i, created_at: at("2026-11-01", "10:00"), updated_at: at("2026-11-01", "10:00"),
+    current_amount: 0, done, sort_order: i, section, link, image_url: null, wishlist_item_id: `demo-wish-${i}`,
+    created_at: at("2026-11-01", "10:00"), updated_at: at("2026-11-01", "10:00"),
   });
   return [
-    item(0, "Sofá", "🛋️", 3500),
-    item(1, "TV", "📺", 2800),
-    item(2, "Cama + colchão", "🛏️", 4200),
-    item(3, "Geladeira", "🧊", 4500),
-    item(4, "Fogão", "🍳", 1500),
-    item(5, "Máquina de lavar", "🫧", 2500),
-    item(6, "Mesa e cadeiras", "🪑", 1000),
+    item(0, "Sofá", "🛋️", 3500, "Sala", false, "https://example.com/sofa"),
+    item(1, "TV", "📺", 2800, "Sala", true),
+    item(2, "Mesa e cadeiras", "🪑", 1000, "Sala"),
+    item(3, "Cama + colchão", "🛏️", 4200, "Quarto"),
+    item(4, "Geladeira", "🧊", 4500, "Cozinha", true, "https://example.com/geladeira"),
+    item(5, "Fogão", "🍳", 1500, "Cozinha"),
+    item(6, "Máquina de lavar", "🫧", 2500, "Cozinha"),
   ];
 }
 
@@ -979,6 +980,21 @@ export function createDemoApi(
         ...prev,
         goalDeposits: prev.goalDeposits.map((d) => (d.item_id === id ? { ...d, item_id: null } : d)),
       }));
+    },
+
+    async listWishlistCategories() {
+      return [
+        { value: "sala", label: "Sala", emoji: "🛋️", count: 2 },
+        { value: "cozinha", label: "Cozinha", emoji: "🍳", count: 3 },
+        { value: "quarto", label: "Quarto", emoji: "🛏️", count: 2 },
+      ];
+    },
+
+    async linkGoalToWishlist(goalId, categories) {
+      goalsState?.setGoals((prev) =>
+        prev.map((g) => (g.id === goalId ? { ...g, wishlist_categories: categories.length ? categories : null } : g))
+      );
+      return 0;
     },
 
     async addDeposit(goalId, amount, note, month, itemId) {

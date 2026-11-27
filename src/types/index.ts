@@ -188,6 +188,8 @@ export interface FinancialGoal {
   priority: number;
   /** 'manual' = valor digitado · 'sum' = soma das submetas */
   target_mode?: "manual" | "sum";
+  /** categorias da Lista que viram submetas automaticamente (v25) */
+  wishlist_categories?: string[] | null;
   created_at: string;
   updated_at: string;
 }
@@ -204,6 +206,14 @@ export interface GoalItem {
   /** já comprado / resolvido */
   done: boolean;
   sort_order: number;
+  /** link do produto (vem da Lista) */
+  link?: string | null;
+  /** foto do produto (vem da Lista) */
+  image_url?: string | null;
+  /** cômodo / grupo (rótulo da categoria da Lista) */
+  section?: string | null;
+  /** item da Lista ligado a essa submeta — mudanças sincronizam nos dois sentidos */
+  wishlist_item_id?: string | null;
   created_at: string;
   updated_at: string;
 }

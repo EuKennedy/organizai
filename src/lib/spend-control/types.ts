@@ -426,6 +426,14 @@ export interface SpendControlApi {
   addGoalItem(goalId: string, item: NewGoalItem): Promise<void>;
   updateGoalItem(id: string, patch: Partial<Pick<GoalItem, "name" | "emoji" | "target_amount" | "done">>): Promise<void>;
   deleteGoalItem(id: string): Promise<void>;
+  /** Categorias da Lista (cômodos) que uma meta pode seguir. */
+  listWishlistCategories(): Promise<WishlistCategoryOption[]>;
+  /**
+   * Liga a meta às categorias da Lista: os itens viram submetas (com link e
+   * foto) e seguem sincronizados. Categorias desmarcadas saem. Devolve
+   * quantas submetas novas entraram.
+   */
+  linkGoalToWishlist(goalId: string, categories: string[]): Promise<number>;
   /**
    * `month` (yyyy-mm): mês ao qual o depósito pertence. Se for um mês que já
    * passou, o depósito é datado no último dia dele, pra consumir o "guardado"
@@ -444,6 +452,15 @@ export interface NewGoalItem {
   name: string;
   emoji?: string | null;
   target_amount: number;
+}
+
+/** Categoria da Lista (ex.: "Cozinha") que uma meta pode seguir. */
+export interface WishlistCategoryOption {
+  value: string;
+  label: string;
+  emoji: string;
+  /** quantos itens (não desistidos) tem na Lista */
+  count: number;
 }
 
 export interface NewGoal {
