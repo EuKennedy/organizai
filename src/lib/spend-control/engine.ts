@@ -991,19 +991,32 @@ export function buildSummary(
   const todaySummary = days.find((d) => d.date === today) ?? null;
 
   // --- totais --------------------------------------------------------------
+  // Entradas = só o que caiu em conta (Pix, salário…). Crédito no cartão é
+  // estorno: abate a despesa em vez de virar "receita".
+  const accountType = new Map((input.accounts ?? []).map((a) => [a.id, a.type]));
   let income = 0;
   let expense = 0;
+  let refunds = 0;
   const expenses: SpendTx[] = [];
   for (const tx of monthTx) {
     if (!tx.counts) continue;
-    if (tx.type === "income") income += tx.amount;
-    else {
+    if (tx.type === "income") {
+      if (tx.bank_account_id && accountType.get(tx.bank_account_id) === "CREDIT") refunds += tx.amount;
+      else income += tx.amount;
+    } else {
       expense += tx.amount;
       expenses.push(tx);
     }
   }
   income = round2(income);
-  expense = round2(expense);
+  refunds = round2(refunds);
+  expense = round2(Math.max(expense - refunds, 0));
+
+  // Dinheiro na conta agora: saldo das contas (não cartão), não escondidas.
+  const cashAccounts = (input.accounts ?? [])
+    .filter((a) => a.type === "BANK" && a.hidden !== true && a.balance !== null && a.balance !== undefined)
+    .map((a) => ({ id: a.id, name: a.name, balance: round2(num(a.balance)) }));
+  const cash = { total: round2(cashAccounts.reduce((s, a) => s + a.balance, 0)), accounts: cashAccounts };
 
   const monthRow = findMonthRow(input.months, monthKey);
   // "Guardei X" na mão só vale quando o período é o mês inteiro.
@@ -1135,6 +1148,8 @@ export function buildSummary(
     label: rangeLabel({ from, to }),
     income,
     expense,
+    refunds,
+    cash,
     balance: round2(income - expense),
     saved,
     savedIsManual: savedOverride !== null,

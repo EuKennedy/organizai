@@ -1067,3 +1067,26 @@ Deno.test("filtro de contas: só o cartão, ou só manuais", () => {
   assertEquals(all.expense, 72);
   assertEquals(all.ride?.total, 65);
 });
+
+Deno.test("entradas só da conta; estorno no cartão abate despesa; dinheiro na conta", () => {
+  const card = account({ id: "card", type: "CREDIT", name: "PicPay Card" });
+  const bank = account({ id: "bank", type: "BANK", name: "itau", balance: "2240.02" as unknown as number });
+  const hidden = account({ id: "poup", type: "BANK", name: "Poupança", balance: 999, hidden: true });
+  const s = buildMonthSummary(
+    input({
+      accounts: [card, bank, hidden],
+      transactions: [
+        tx({ bank_account_id: "bank", type: "income", amount: 4033, description: "Pix recebido" }),
+        tx({ bank_account_id: "card", type: "income", amount: 50, description: "ESTORNO LOJA" }),
+        tx({ bank_account_id: "card", amount: 300, description: "LOJA" }),
+        tx({ bank_account_id: "card", type: "income", amount: 1619.54, ignored: true, description: "PAGAMENTO DE FATURA" }),
+      ],
+    }),
+    "2026-11"
+  );
+  assertEquals(s.income, 4033);
+  assertEquals(s.refunds, 50);
+  assertEquals(s.expense, 250);
+  assertEquals(s.cash.total, 2240.02);
+  assertEquals(s.cash.accounts.length, 1);
+});

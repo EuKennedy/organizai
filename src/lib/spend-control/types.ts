@@ -282,6 +282,10 @@ export interface MonthSummary {
   income: number;
   expense: number;
   balance: number;
+  /** estornos de cartão no período (já descontados de `expense`) */
+  refunds: number;
+  /** dinheiro nas contas agora (saldo das contas correntes/poupança, sem cartão) */
+  cash: { total: number; accounts: { id: string; name: string; balance: number }[] };
   /** guardado no mês: só o valor informado pelo dono (padrão 0) */
   saved: number;
   savedIsManual: boolean;

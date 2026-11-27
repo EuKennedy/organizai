@@ -437,38 +437,56 @@ function KpiTiles({ summary, onNavigate }: { summary: MonthSummary; onNavigate: 
       }
     : undefined;
   const positive = summary.balance >= 0;
+  const cashNames = summary.cash.accounts
+    .map((a) => `${shortAccount(a.name)} ${formatBRLCompact(a.balance)}`)
+    .join(" · ");
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <StatTile
+        label="Na conta"
+        icon={<Landmark />}
+        tone="tint"
+        value={<NeonNumber value={summary.cash.total} />}
+        sub={summary.cash.accounts.length > 0 ? `saldo agora · ${cashNames}` : "conecte a conta pra ver o saldo"}
+        onClick={() => onNavigate("cards")}
+      />
+      <StatTile
+        label="Entradas"
+        icon={<TrendingUp />}
+        value={<NeonNumber value={summary.income} glow={false} />}
+        sub={summary.income > 0 ? "Pix e depósitos que caíram · sem limite do cartão" : "nenhuma entrada no período"}
+        onClick={() => onNavigate("statement")}
+      />
       <StatTile
         label="Despesas"
         icon={<TrendingDown />}
         value={<NeonNumber value={summary.expense} />}
         trend={expenseTrend}
-        sub={prev ? `vs ${formatBRLCompact(prev.expense)} no período anterior` : "sem período anterior pra comparar"}
+        sub={
+          summary.refunds > 0
+            ? `já descontando ${formatBRLCompact(summary.refunds)} de estornos`
+            : prev
+              ? `vs ${formatBRLCompact(prev.expense)} no período anterior`
+              : "sem período anterior pra comparar"
+        }
         onClick={() => onNavigate("statement")}
       />
       <StatTile
-        label="Receitas"
-        icon={<TrendingUp />}
-        value={<NeonNumber value={summary.income} glow={false} />}
-        sub={summary.income > 0 ? "o que entrou no período" : "nenhuma entrada ainda"}
-      />
-      <StatTile
-        label="Saldo"
+        label="Sobrou"
         icon={<Wallet />}
         value={
           <span style={{ color: positive ? "var(--sc-ok)" : "var(--sc-bad)" }}>
             <NeonNumber value={summary.balance} glow={false} />
           </span>
         }
-        sub={positive ? "receitas menos despesas" : "gastou mais do que entrou"}
+        sub={positive ? "entradas menos despesas (não é o saldo da conta)" : "gastou mais do que entrou"}
         glow={positive ? undefined : "bad"}
       />
       <StatTile
         label="Guardado"
         icon={<PiggyBank />}
-        tone="tint"
         glow="accent"
+        className="col-span-2 lg:col-span-1"
         value={<NeonNumber value={summary.saved} />}
         sub={
           <>
@@ -480,6 +498,13 @@ function KpiTiles({ summary, onNavigate }: { summary: MonthSummary; onNavigate: 
       />
     </div>
   );
+}
+
+/** "PICPAY INSTITUIÇÃO DE PAGAMENTO S.A (Conta Pré-paga)" → "Picpay"; "itau" → "Itaú". */
+function shortAccount(name: string): string {
+  const first = name.replace(/\(.*?\)/g, "").trim().split(/\s+/)[0] ?? name;
+  if (/^ita[uú]$/i.test(first)) return "Itaú";
+  return first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
 }
 
 // ---------------------------------------------------------------------------
