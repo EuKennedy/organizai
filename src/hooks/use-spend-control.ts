@@ -294,7 +294,7 @@ export function useSpendControl(): SpendControlApi {
   const { transactions } = tx;
   const { accounts } = bank;
   const { dates } = datesApi;
-  const { deposits, goals, depositsByGoal } = goalsApi;
+  const { deposits, goals, depositsByGoal, itemsByGoal } = goalsApi;
 
   const input = useMemo<SpendInput>(
     () => ({
@@ -572,21 +572,64 @@ export function useSpendControl(): SpendControlApi {
       requireSession();
       const name = goal.name.trim();
       if (!name) throw new Error("Dá um nome pra meta");
-      if (!Number.isFinite(goal.target_amount) || goal.target_amount <= 0) throw new Error("Valor inválido");
-      await latest.current.goalsApi.addGoal({
+      const items = (goal.items ?? []).filter((i) => i.name.trim() && Number.isFinite(i.target_amount) && i.target_amount >= 0);
+      const mode = goal.target_mode ?? (items.length > 0 && !(goal.target_amount > 0) ? "sum" : "manual");
+      const target =
+        mode === "sum" ? Math.round(items.reduce((s, i) => s + i.target_amount, 0) * 100) / 100 : goal.target_amount;
+      if (mode === "manual" && (!Number.isFinite(target) || target <= 0)) throw new Error("Valor inválido");
+      const id = await latest.current.goalsApi.addGoal({
         name,
-        target_amount: goal.target_amount,
+        target_amount: target,
         current_amount: 0,
         deadline: goal.deadline ?? null,
         emoji: goal.emoji ?? null,
         priority: 2,
+        target_mode: mode,
       });
+      if (id) {
+        for (const item of items) {
+          await latest.current.goalsApi.addGoalItem(id, {
+            name: item.name.trim(),
+            emoji: item.emoji ?? null,
+            target_amount: item.target_amount,
+          });
+        }
+      }
     },
     [requireSession]
   );
 
-  const addDeposit = useCallback<SpendControlApi["addDeposit"]>(async (goalId, amount, note, month) => {
-    await latest.current.goalsApi.addDeposit(goalId, amount, note, depositDateFor(month, todayInSaoPaulo()));
+  const updateGoal = useCallback<SpendControlApi["updateGoal"]>(async (id, patch) => {
+    const goalsApi = latest.current.goalsApi;
+    const next = { ...patch };
+    // Mudou pra "soma": o total vira a soma das submetas na hora.
+    if (patch.target_mode === "sum") {
+      const items = goalsApi.itemsByGoal[id] ?? [];
+      next.target_amount = Math.round(items.reduce((s, i) => s + Number(i.target_amount), 0) * 100) / 100;
+    }
+    await goalsApi.updateGoal(id, next);
+  }, []);
+
+  const deleteGoal = useCallback<SpendControlApi["deleteGoal"]>(async (id) => {
+    await latest.current.goalsApi.deleteGoal(id);
+  }, []);
+
+  const addGoalItem = useCallback<SpendControlApi["addGoalItem"]>(async (goalId, item) => {
+    if (!item.name.trim()) throw new Error("Dá um nome pra submeta");
+    if (!Number.isFinite(item.target_amount) || item.target_amount < 0) throw new Error("Valor inválido");
+    await latest.current.goalsApi.addGoalItem(goalId, item);
+  }, []);
+
+  const updateGoalItem = useCallback<SpendControlApi["updateGoalItem"]>(async (id, patch) => {
+    await latest.current.goalsApi.updateGoalItem(id, patch);
+  }, []);
+
+  const deleteGoalItem = useCallback<SpendControlApi["deleteGoalItem"]>(async (id) => {
+    await latest.current.goalsApi.deleteGoalItem(id);
+  }, []);
+
+  const addDeposit = useCallback<SpendControlApi["addDeposit"]>(async (goalId, amount, note, month, itemId) => {
+    await latest.current.goalsApi.addDeposit(goalId, amount, note, depositDateFor(month, todayInSaoPaulo()), itemId);
   }, []);
 
   const deleteDeposit = useCallback<SpendControlApi["deleteDeposit"]>(async (depositId) => {
@@ -615,6 +658,7 @@ export function useSpendControl(): SpendControlApi {
     input,
     goals,
     depositsByGoal,
+    itemsByGoal,
     hasBankConnection: bank.connections.length > 0,
     syncing: bank.syncing,
     updateSettings,
@@ -629,6 +673,11 @@ export function useSpendControl(): SpendControlApi {
     deleteLeisurePlan,
     updateDateCost,
     addGoal,
+    updateGoal,
+    deleteGoal,
+    addGoalItem,
+    updateGoalItem,
+    deleteGoalItem,
     addDeposit,
     deleteDeposit,
     syncBank,

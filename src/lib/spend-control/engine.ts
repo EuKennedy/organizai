@@ -1008,7 +1008,9 @@ export function buildSummary(
   const monthRow = findMonthRow(input.months, monthKey);
   // "Guardei X" na mão só vale quando o período é o mês inteiro.
   const savedOverride = isFullMonth && monthRow ? numOrNull(monthRow.saved_override) : null;
-  const saved = round2(savedOverride !== null ? Math.max(savedOverride, 0) : Math.max(income - expense, 0));
+  // Guardado é só o que o dono informa (padrão 0). Receitas − despesas não é
+  // "guardado" de verdade (o salário entra, mas nem tudo sobra).
+  const saved = round2(savedOverride !== null ? Math.max(savedOverride, 0) : 0);
 
   let allocated = 0;
   for (const dep of input.goalDeposits ?? []) {

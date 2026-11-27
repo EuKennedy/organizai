@@ -3,7 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/use-auth";
 import { useCouple } from "@/hooks/use-couple";
 import { useRealtimeRefetch } from "@/hooks/use-realtime";
-import type { Transaction, FinancialGoal, GoalDeposit } from "@/types";
+import type { Transaction, FinancialGoal, GoalDeposit, GoalItem } from "@/types";
 
 export function useTransactions() {
   const { user } = useAuth();
@@ -104,6 +104,7 @@ export function useGoals() {
   const { couple } = useCouple();
   const [goals, setGoals] = useState<FinancialGoal[]>([]);
   const [deposits, setDeposits] = useState<GoalDeposit[]>([]);
+  const [items, setItems] = useState<GoalItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchAll = useCallback(async () => {
@@ -113,7 +114,7 @@ export function useGoals() {
     }
     setLoading(true);
     try {
-      const [goalsRes, depositsRes] = await Promise.all([
+      const [goalsRes, depositsRes, itemsRes] = await Promise.all([
         supabase
           .from("financial_goals")
           .select("*")
@@ -122,9 +123,27 @@ export function useGoals() {
           .from("goal_deposits")
           .select("*")
           .order("created_at", { ascending: false }),
+        supabase.from("goal_items").select("*").order("sort_order", { ascending: true }),
       ]);
-      setGoals((goalsRes.data as FinancialGoal[] | null) ?? []);
-      setDeposits((depositsRes.data as GoalDeposit[] | null) ?? []);
+      // numeric chega como string do PostgREST
+      setGoals(
+        ((goalsRes.data as FinancialGoal[] | null) ?? []).map((g) => ({
+          ...g,
+          target_amount: Number(g.target_amount),
+          current_amount: Number(g.current_amount),
+        }))
+      );
+      setDeposits(((depositsRes.data as GoalDeposit[] | null) ?? []).map((d) => ({ ...d, amount: Number(d.amount) })));
+      // tabela nova (v21): se ainda não existir, segue sem submetas
+      if (!itemsRes.error) {
+        setItems(
+          ((itemsRes.data as GoalItem[] | null) ?? []).map((i) => ({
+            ...i,
+            target_amount: Number(i.target_amount),
+            current_amount: Number(i.current_amount),
+          }))
+        );
+      }
     } catch (err) {
       console.error("[goals] fetch failed", err);
     } finally {
@@ -138,19 +157,23 @@ export function useGoals() {
 
   useRealtimeRefetch(
     couple?.id ?? null,
-    ["financial_goals", "goal_deposits"],
+    ["financial_goals", "goal_deposits", "goal_items"],
     fetchAll
   );
 
+  /** Cria a meta e devolve o id (pra já criar as submetas em seguida). */
   const addGoal = async (
     g: Omit<FinancialGoal, "id" | "user_id" | "created_at" | "updated_at">
-  ) => {
-    if (!user || !couple) return;
-    const { error } = await supabase
+  ): Promise<string | null> => {
+    if (!user || !couple) return null;
+    const { data, error } = await supabase
       .from("financial_goals")
-      .insert({ ...g, user_id: user.id, couple_id: couple.id, created_by: user.id });
+      .insert({ ...g, user_id: user.id, couple_id: couple.id, created_by: user.id })
+      .select("id")
+      .single();
     if (error) throw new Error(error.message);
     await fetchAll();
+    return (data as { id: string } | null)?.id ?? null;
   };
 
   const updateGoal = async (id: string, updates: Partial<FinancialGoal>) => {
@@ -165,7 +188,13 @@ export function useGoals() {
     await fetchAll();
   };
 
-  const addDeposit = async (goalId: string, amount: number, note?: string, createdAt?: string) => {
+  const addDeposit = async (
+    goalId: string,
+    amount: number,
+    note?: string,
+    createdAt?: string,
+    itemId?: string | null
+  ) => {
     if (!user || !couple) throw new Error("Não autenticado");
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new Error("Valor inválido");
@@ -181,8 +210,20 @@ export function useGoals() {
       amount,
       note: note?.trim() || null,
       ...(createdAt ? { created_at: createdAt } : {}),
+      ...(itemId ? { item_id: itemId } : {}),
     });
     if (insertError) throw new Error(insertError.message);
+
+    if (itemId) {
+      const item = items.find((i) => i.id === itemId);
+      if (item) {
+        const { error: itemError } = await supabase
+          .from("goal_items")
+          .update({ current_amount: Number(item.current_amount) + amount })
+          .eq("id", itemId);
+        if (itemError) throw new Error(itemError.message);
+      }
+    }
 
     const newAmount = Number(goal.current_amount) + amount;
     const { error: updateError } = await supabase
@@ -206,6 +247,16 @@ export function useGoals() {
       .eq("id", depositId);
     if (deleteError) throw new Error(deleteError.message);
 
+    if (deposit.item_id) {
+      const item = items.find((i) => i.id === deposit.item_id);
+      if (item) {
+        await supabase
+          .from("goal_items")
+          .update({ current_amount: Math.max(Number(item.current_amount) - Number(deposit.amount), 0) })
+          .eq("id", item.id);
+      }
+    }
+
     const newAmount = Math.max(Number(goal.current_amount) - Number(deposit.amount), 0);
     const { error: updateError } = await supabase
       .from("financial_goals")
@@ -215,6 +266,68 @@ export function useGoals() {
 
     await fetchAll();
   };
+
+  /** Meta em modo "soma": o valor total acompanha a soma das submetas. */
+  const syncSumTarget = async (goalId: string, nextItems: GoalItem[]) => {
+    const goal = goals.find((g) => g.id === goalId);
+    if (!goal || goal.target_mode !== "sum") return;
+    const total = nextItems.filter((i) => i.goal_id === goalId).reduce((s, i) => s + Number(i.target_amount), 0);
+    await supabase.from("financial_goals").update({ target_amount: Math.round(total * 100) / 100 }).eq("id", goalId);
+  };
+
+  const addGoalItem = async (
+    goalId: string,
+    item: { name: string; emoji?: string | null; target_amount: number }
+  ) => {
+    if (!user || !couple) throw new Error("Não autenticado");
+    const siblings = items.filter((i) => i.goal_id === goalId);
+    const { data, error } = await supabase
+      .from("goal_items")
+      .insert({
+        couple_id: couple.id,
+        goal_id: goalId,
+        name: item.name.trim(),
+        emoji: item.emoji ?? null,
+        target_amount: item.target_amount,
+        sort_order: siblings.length,
+        created_by: user.id,
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await syncSumTarget(goalId, [...items, { ...(data as GoalItem), target_amount: item.target_amount }]);
+    await fetchAll();
+  };
+
+  const updateGoalItem = async (
+    id: string,
+    patch: Partial<Pick<GoalItem, "name" | "emoji" | "target_amount" | "done" | "current_amount">>
+  ) => {
+    const item = items.find((i) => i.id === id);
+    const { error } = await supabase.from("goal_items").update(patch).eq("id", id);
+    if (error) throw new Error(error.message);
+    if (item && patch.target_amount !== undefined) {
+      await syncSumTarget(
+        item.goal_id,
+        items.map((i) => (i.id === id ? { ...i, target_amount: patch.target_amount as number } : i))
+      );
+    }
+    await fetchAll();
+  };
+
+  const deleteGoalItem = async (id: string) => {
+    const item = items.find((i) => i.id === id);
+    const { error } = await supabase.from("goal_items").delete().eq("id", id);
+    if (error) throw new Error(error.message);
+    if (item) await syncSumTarget(item.goal_id, items.filter((i) => i.id !== id));
+    await fetchAll();
+  };
+
+  const itemsByGoal: Record<string, GoalItem[]> = useMemo(() => {
+    const map: Record<string, GoalItem[]> = {};
+    for (const i of items) (map[i.goal_id] ??= []).push(i);
+    return map;
+  }, [items]);
 
   const depositsByGoal: Record<string, GoalDeposit[]> = useMemo(() => {
     const map: Record<string, GoalDeposit[]> = {};
@@ -228,12 +341,17 @@ export function useGoals() {
     goals,
     deposits,
     depositsByGoal,
+    items,
+    itemsByGoal,
     loading,
     addGoal,
     updateGoal,
     deleteGoal,
     addDeposit,
     deleteDeposit,
+    addGoalItem,
+    updateGoalItem,
+    deleteGoalItem,
     refetch: fetchAll,
   };
 }

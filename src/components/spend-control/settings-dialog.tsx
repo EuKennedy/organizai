@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatBRL, monthLabel } from "@/lib/spend-control/engine";
+import { monthLabel } from "@/lib/spend-control/engine";
 import type { MonthSummary, SpendControlApi } from "@/lib/spend-control/types";
 import { btnPrimary, btnSecondary, btnSecondarySm, chip, chipActive, chipIdle } from "@/lib/ui";
 import { cn } from "@/lib/utils";
@@ -126,7 +126,6 @@ function SettingsForm({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
 
-  const autoSaved = Math.max(summary.income - summary.expense, 0);
   const monthName = monthLabel(month);
   const monthRow = api.input.months.find((m) => m.month.slice(0, 7) === month);
   const hasRelationshipOverride = monthRow?.relationship_budget != null;
@@ -150,7 +149,7 @@ function SettingsForm({
     if (limitValue === null) nextErrors.limit = "Coloca um valor, tipo 10 ou 12,50.";
     if (relationshipValue === null) nextErrors.relationship = "Coloca um valor, tipo 1500.";
     if (leisureValue === null) nextErrors.leisure = "Valor inválido. Deixa vazio se não quiser teto.";
-    if (saved.trim() !== "" && savedValue === null) nextErrors.saved = "Valor inválido. Deixa vazio pro cálculo automático.";
+    if (saved.trim() !== "" && savedValue === null) nextErrors.saved = "Valor inválido. Deixa vazio pra ficar em R$ 0.";
     setErrors(nextErrors);
     if (limitValue === null || relationshipValue === null || leisureValue === null || nextErrors.saved) {
       toast.error("Confere os valores marcados antes de salvar.");
@@ -257,24 +256,19 @@ function SettingsForm({
 
       <Block
         title={`Guardei em ${monthName}`}
-        description="É o valor que fica disponível pra mandar pras metas. Sem nada aqui, o app usa receitas menos despesas."
+        description="Só o que você informar. Vazio = R$ 0."
       >
         <MoneyField
           label="Valor guardado no mês"
           value={saved}
           onChange={setSaved}
           error={errors.saved}
-          placeholder={moneyToInput(autoSaved)}
-          hint={
-            saved.trim() === ""
-              ? `Usando o cálculo automático: ${formatBRL(autoSaved)}.`
-              : `O cálculo automático daria ${formatBRL(autoSaved)}.`
-          }
+          placeholder="0,00"
         />
         {saved.trim() !== "" ? (
           <button type="button" onClick={() => setSaved("")} className={cn(btnSecondarySm, "min-h-10")}>
             <RotateCcw className="size-3.5" aria-hidden />
-            Usar cálculo automático
+            Zerar
           </button>
         ) : null}
       </Block>

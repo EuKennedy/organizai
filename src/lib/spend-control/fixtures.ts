@@ -10,7 +10,7 @@
  * Nada aqui toca o Supabase: `createDemoApi` devolve um SpendControlApi cujas
  * mutations só alteram estado em memória.
  */
-import type { BankAccount, DateIdea, FinancialGoal, GoalDeposit, Transaction } from "../../types";
+import type { BankAccount, DateIdea, FinancialGoal, GoalDeposit, GoalItem, Transaction } from "../../types";
 import {
   DEFAULT_SPEND_SETTINGS,
   type CardBill,
@@ -601,6 +601,7 @@ function buildBills(): CardBill[] {
 const GOAL_TRIP = "demo-goal-trip";
 const GOAL_RESERVE = "demo-goal-reserve";
 const GOAL_RINGS = "demo-goal-rings";
+const GOAL_HOME = "demo-goal-home";
 
 function buildDeposits(end: string): GoalDeposit[] {
   const dep = (n: number, goal: string, date: string, amount: number, note: string | null): GoalDeposit => ({
@@ -674,9 +675,27 @@ export function buildDemoGoals(today: string): FinancialGoal[] {
     created_at: at(created, "10:00"), updated_at: stamp,
   });
   return [
+    { ...goal(GOAL_HOME, "Morar juntos", "🏡", 20000, "2027-06-01", 3, "2026-11-01"), target_mode: "sum" },
     goal(GOAL_TRIP, "Viagem pra Gramado", "✈️", 6000, "2027-07-01", 3, "2026-08-01"),
     goal(GOAL_RESERVE, "Reserva de emergência", "🛟", 15000, null, 2, "2026-07-01"),
     goal(GOAL_RINGS, "Alianças", "💍", 3500, "2027-02-14", 3, "2026-09-01"),
+  ];
+}
+
+/** Submetas de demonstração ("Morar juntos": sofá, TV, cama…). */
+export function buildDemoItems(): GoalItem[] {
+  const item = (i: number, name: string, emoji: string, target: number, done = false): GoalItem => ({
+    id: `demo-item-${i}`, couple_id: DEMO_COUPLE, goal_id: GOAL_HOME, name, emoji, target_amount: target,
+    current_amount: 0, done, sort_order: i, created_at: at("2026-11-01", "10:00"), updated_at: at("2026-11-01", "10:00"),
+  });
+  return [
+    item(0, "Sofá", "🛋️", 3500),
+    item(1, "TV", "📺", 2800),
+    item(2, "Cama + colchão", "🛏️", 4200),
+    item(3, "Geladeira", "🧊", 4500),
+    item(4, "Fogão", "🍳", 1500),
+    item(5, "Máquina de lavar", "🫧", 2500),
+    item(6, "Mesa e cadeiras", "🪑", 1000),
   ];
 }
 
@@ -689,6 +708,18 @@ export type DemoInputSetter = (updater: (prev: SpendInput) => SpendInput) => voi
 export interface DemoGoalsState {
   goals: FinancialGoal[];
   setGoals: (updater: (prev: FinancialGoal[]) => FinancialGoal[]) => void;
+  items?: GoalItem[];
+  setItems?: (updater: (prev: GoalItem[]) => GoalItem[]) => void;
+}
+
+function itemsWithProgress(items: GoalItem[], deposits: GoalDeposit[]): Record<string, GoalItem[]> {
+  const totals = new Map<string, number>();
+  for (const d of deposits) if (d.item_id) totals.set(d.item_id, (totals.get(d.item_id) ?? 0) + Number(d.amount));
+  const map: Record<string, GoalItem[]> = {};
+  for (const i of [...items].sort((a, b) => a.sort_order - b.sort_order)) {
+    (map[i.goal_id] ??= []).push({ ...i, current_amount: round2(totals.get(i.id) ?? 0) });
+  }
+  return map;
 }
 
 function groupDeposits(deposits: GoalDeposit[]): Record<string, GoalDeposit[]> {
@@ -739,13 +770,19 @@ export function createDemoApi(
   goalsState?: DemoGoalsState
 ): SpendControlApi {
   const baseGoals = goalsState?.goals ?? buildDemoGoals(input.today);
+  const baseItems = goalsState?.items ?? buildDemoItems();
   const stamp = at(input.today, "12:00");
+  const sumOf = (goalId: string, items: GoalItem[]) =>
+    round2(items.filter((i) => i.goal_id === goalId).reduce((s, i) => s + i.target_amount, 0));
+  const resyncSum = (items: GoalItem[]) =>
+    goalsState?.setGoals((prev) => prev.map((g) => (g.target_mode === "sum" ? { ...g, target_amount: sumOf(g.id, items) } : g)));
 
   return {
     loading: false,
     input,
     goals: withProgress(baseGoals, input.goalDeposits),
     depositsByGoal: groupDeposits(input.goalDeposits),
+    itemsByGoal: itemsWithProgress(baseItems, input.goalDeposits),
     hasBankConnection: true,
     syncing: false,
 
@@ -884,28 +921,73 @@ export function createDemoApi(
       if (!goalsState) throw new Error("Metas fixas nesta prévia.");
       const name = goal.name.trim();
       if (!name) throw new Error("Dá um nome pra meta");
-      if (!Number.isFinite(goal.target_amount) || goal.target_amount <= 0) throw new Error("Valor inválido");
+      const id = demoId("goal");
+      const newItems: GoalItem[] = (goal.items ?? []).map((it, i) => ({
+        id: demoId("item"), couple_id: DEMO_COUPLE, goal_id: id, name: it.name.trim(), emoji: it.emoji ?? null,
+        target_amount: round2(it.target_amount), current_amount: 0, done: false, sort_order: i, created_at: stamp, updated_at: stamp,
+      }));
+      const mode = goal.target_mode ?? (newItems.length > 0 && !(goal.target_amount > 0) ? "sum" : "manual");
+      const target = mode === "sum" ? sumOf(id, newItems) : round2(goal.target_amount);
+      if (mode === "manual" && (!Number.isFinite(target) || target <= 0)) throw new Error("Valor inválido");
       const row: FinancialGoal = {
-        id: demoId("goal"),
-        user_id: DEMO_USER,
-        name,
-        target_amount: round2(goal.target_amount),
-        current_amount: 0,
-        deadline: goal.deadline ?? null,
-        emoji: goal.emoji ?? null,
-        priority: 2,
-        created_at: stamp,
-        updated_at: stamp,
+        id, user_id: DEMO_USER, name, target_amount: target, current_amount: 0, deadline: goal.deadline ?? null,
+        emoji: goal.emoji ?? null, priority: 2, target_mode: mode, created_at: stamp, updated_at: stamp,
       };
       goalsState.setGoals((prev) => [row, ...prev]);
+      if (newItems.length > 0) goalsState.setItems?.((prev) => [...prev, ...newItems]);
     },
 
-    async addDeposit(goalId, amount, note, month) {
+    async updateGoal(id, patch) {
+      goalsState?.setGoals((prev) =>
+        prev.map((g) => {
+          if (g.id !== id) return g;
+          const next = { ...g, ...patch };
+          if (next.target_mode === "sum") next.target_amount = sumOf(id, baseItems);
+          return next;
+        })
+      );
+    },
+
+    async deleteGoal(id) {
+      goalsState?.setGoals((prev) => prev.filter((g) => g.id !== id));
+      goalsState?.setItems?.((prev) => prev.filter((i) => i.goal_id !== id));
+      setInput((prev) => ({ ...prev, goalDeposits: prev.goalDeposits.filter((d) => d.goal_id !== id) }));
+    },
+
+    async addGoalItem(goalId, item) {
+      const row: GoalItem = {
+        id: demoId("item"), couple_id: DEMO_COUPLE, goal_id: goalId, name: item.name.trim(), emoji: item.emoji ?? null,
+        target_amount: round2(item.target_amount), current_amount: 0, done: false,
+        sort_order: baseItems.filter((i) => i.goal_id === goalId).length, created_at: stamp, updated_at: stamp,
+      };
+      const next = [...baseItems, row];
+      goalsState?.setItems?.(() => next);
+      resyncSum(next);
+    },
+
+    async updateGoalItem(id, patch) {
+      const next = baseItems.map((i) => (i.id === id ? { ...i, ...patch } : i));
+      goalsState?.setItems?.(() => next);
+      if (patch.target_amount !== undefined) resyncSum(next);
+    },
+
+    async deleteGoalItem(id) {
+      const next = baseItems.filter((i) => i.id !== id);
+      goalsState?.setItems?.(() => next);
+      resyncSum(next);
+      setInput((prev) => ({
+        ...prev,
+        goalDeposits: prev.goalDeposits.map((d) => (d.item_id === id ? { ...d, item_id: null } : d)),
+      }));
+    },
+
+    async addDeposit(goalId, amount, note, month, itemId) {
       if (!Number.isFinite(amount) || amount <= 0) throw new Error("Valor inválido");
       const row: GoalDeposit = {
         id: demoId("deposit"),
         user_id: DEMO_USER,
         goal_id: goalId,
+        item_id: itemId ?? null,
         amount: round2(amount),
         note: clean(note),
         created_at: month && month.slice(0, 7) < stamp.slice(0, 7) ? `${month.slice(0, 7)}-28T15:00:00.000Z` : stamp,

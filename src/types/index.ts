@@ -181,6 +181,24 @@ export interface FinancialGoal {
   emoji: string | null;
   /** 1=baixa, 2=média (default), 3=alta. Drives smart allocation. */
   priority: number;
+  /** 'manual' = valor digitado · 'sum' = soma das submetas */
+  target_mode?: "manual" | "sum";
+  created_at: string;
+  updated_at: string;
+}
+
+/** Submeta (ex.: "Sofá" dentro de "Morar juntos"). */
+export interface GoalItem {
+  id: string;
+  couple_id: string;
+  goal_id: string;
+  name: string;
+  emoji: string | null;
+  target_amount: number;
+  current_amount: number;
+  /** já comprado / resolvido */
+  done: boolean;
+  sort_order: number;
   created_at: string;
   updated_at: string;
 }
@@ -189,6 +207,8 @@ export interface GoalDeposit {
   id: string;
   user_id: string;
   goal_id: string;
+  /** submeta que recebeu o depósito (null = meta geral) */
+  item_id?: string | null;
   amount: number;
   note: string | null;
   created_at: string;

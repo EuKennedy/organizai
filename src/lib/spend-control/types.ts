@@ -15,10 +15,10 @@
  *   - Relacionamento do dia = max(soma das transações marcadas `relationship`,
  *     soma do actual_cost dos dates feitos no dia). O max evita contar 2x
  *     quando o date também aparece como transação do cartão.
- *   - Guardado no mês = saved_override ?? max(receitas − despesas, 0).
+ *   - Guardado no mês = saved_override ?? 0 (só o que o dono informa).
  *     Disponível pra metas = guardado − depósitos em metas feitos no mês.
  */
-import type { BankAccount, DateIdea, GoalDeposit, Transaction } from "../../types";
+import type { BankAccount, DateIdea, GoalDeposit, GoalItem, Transaction } from "../../types";
 
 // ---------------------------------------------------------------------------
 // Linhas do banco (migration v18)
@@ -282,7 +282,7 @@ export interface MonthSummary {
   income: number;
   expense: number;
   balance: number;
-  /** guardado no mês (override ou receitas − despesas, mínimo 0) */
+  /** guardado no mês: só o valor informado pelo dono (padrão 0) */
   saved: number;
   savedIsManual: boolean;
   /** depósitos em metas feitos no mês */
@@ -369,6 +369,8 @@ export interface SpendControlApi {
   input: SpendInput;
   goals: FinancialGoal[];
   depositsByGoal: Record<string, GoalDeposit[]>;
+  /** submetas por meta, na ordem */
+  itemsByGoal: Record<string, GoalItem[]>;
   /** existe pelo menos um banco conectado via Open Finance */
   hasBankConnection: boolean;
   /** uma sync está rodando */
@@ -411,19 +413,43 @@ export interface SpendControlApi {
   updateDateCost(dateId: string, actualCost: number | null): Promise<void>;
 
   // --- metas ---
-  addGoal(goal: { name: string; target_amount: number; emoji?: string | null; deadline?: string | null }): Promise<void>;
+  addGoal(goal: NewGoal): Promise<void>;
+  updateGoal(
+    id: string,
+    patch: Partial<Pick<FinancialGoal, "name" | "target_amount" | "emoji" | "deadline" | "target_mode">>
+  ): Promise<void>;
+  deleteGoal(id: string): Promise<void>;
+  addGoalItem(goalId: string, item: NewGoalItem): Promise<void>;
+  updateGoalItem(id: string, patch: Partial<Pick<GoalItem, "name" | "emoji" | "target_amount" | "done">>): Promise<void>;
+  deleteGoalItem(id: string): Promise<void>;
   /**
    * `month` (yyyy-mm): mês ao qual o depósito pertence. Se for um mês que já
    * passou, o depósito é datado no último dia dele, pra consumir o "guardado"
    * daquele mês (e não o de hoje).
    */
-  addDeposit(goalId: string, amount: number, note?: string, month?: string): Promise<void>;
+  addDeposit(goalId: string, amount: number, note?: string, month?: string, itemId?: string | null): Promise<void>;
   deleteDeposit(depositId: string): Promise<void>;
 
   // --- banco ---
   syncBank(): Promise<void>;
   /** Recarrega tudo (lançamentos, contas, metas, ajustes) sem falar com o banco. */
   refresh(): Promise<void>;
+}
+
+export interface NewGoalItem {
+  name: string;
+  emoji?: string | null;
+  target_amount: number;
+}
+
+export interface NewGoal {
+  name: string;
+  /** ignorado quando target_mode = 'sum' (vira a soma das submetas) */
+  target_amount: number;
+  emoji?: string | null;
+  deadline?: string | null;
+  target_mode?: "manual" | "sum";
+  items?: NewGoalItem[];
 }
 
 /** Props padrão de toda seção do painel. */

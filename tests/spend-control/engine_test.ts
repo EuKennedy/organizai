@@ -630,10 +630,11 @@ Deno.test("guardado, alocado e disponível pras metas", () => {
   assertEquals(s.income, 5000);
   assertEquals(s.expense, 3200);
   assertEquals(s.balance, 1800);
-  assertEquals(s.saved, 1800);
+  // guardado só existe quando o dono informa: receitas − despesas não conta
+  assertEquals(s.saved, 0);
   assertEquals(s.savedIsManual, false);
   assertEquals(s.allocated, 500.5);
-  assertEquals(s.availableToAllocate, 1299.5);
+  assertEquals(s.availableToAllocate, 0);
 
   const manual = buildMonthSummary(
     input({
