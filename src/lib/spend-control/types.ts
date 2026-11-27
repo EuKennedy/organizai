@@ -218,9 +218,20 @@ export interface BudgetGauge {
 
 export interface CardInvoice {
   account: BankAccount;
-  /** fatura aberta agora (saldo do cartão) */
+  /**
+   * Fatura aberta agora: lançamentos do cartão ainda não faturados (status
+   * "pending" no Open Finance), compras − estornos. NÃO é o "saldo" da Pluggy,
+   * que é o limite comprometido inteiro (inclui parcelas futuras).
+   */
   currentBalance: number;
+  /** Limite comprometido informado pelo banco (inclui parcelas futuras). */
+  committedBalance: number;
+  /** Lançamentos que compõem a fatura aberta, mais recentes primeiro. */
+  openItems: SpendTx[];
+  /** Próximo vencimento (o do banco, empurrado mês a mês se já passou). */
   dueDate: string | null;
+  /** Fechamento estimado: 7 dias antes do vencimento (padrão dos cartões BR). */
+  closingDate: string | null;
   creditLimit: number | null;
   availableLimit: number | null;
   /** 0–1 do limite usado (null se sem limite) */

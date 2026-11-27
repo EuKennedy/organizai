@@ -105,6 +105,19 @@ function addDays(date: string, delta: number): string {
   return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(t.getUTCDate())}`;
 }
 
+/** Soma `delta` meses mantendo o dia (limitado ao fim do mês). */
+function addMonthsKeepDay(date: string, delta: number): string {
+  const [y, m, d] = splitDate(date);
+  const total = y * 12 + (m - 1) + delta;
+  const ny = Math.floor(total / 12);
+  const nm = (total % 12) + 1;
+  const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  return `${ny}-${pad2(nm)}-${pad2(Math.min(d, last))}`;
+}
+
+/** Fechamento ≈ 7 dias antes do vencimento (padrão de quase todo cartão no Brasil). */
+const CLOSING_DAYS_BEFORE_DUE = 7;
+
 function daysInMonth(month: string): number {
   const [y, m] = splitDate(`${month}-01`);
   if (y === 0 || m === 0) return 0;
@@ -771,14 +784,40 @@ function buildInvoices(input: SpendInput, prep: Prepared, month: string): CardIn
       }))
       .sort((a, b) => (a.due_date < b.due_date ? 1 : a.due_date > b.due_date ? -1 : 0));
 
-    const currentBalance = round2(num(account.balance));
+    // Fatura aberta = o que ainda não foi faturado (Open Finance marca como
+    // PENDING tudo que está no ciclo aberto, inclusive a parcela do mês).
+    // Pagamento de fatura e afins (ignored) ficam fora; estorno abate.
+    const allCardTx = prep.all.filter((tx) => tx.bank_account_id === account.id);
+    const openItems = allCardTx
+      .filter((tx) => tx.status === "pending" && !tx.ignored)
+      .sort(byNewest);
+    let open = 0;
+    for (const tx of openItems) open += tx.type === "expense" ? tx.amount : -tx.amount;
+    const committedBalance = round2(num(account.balance));
+    // Sem nenhum lançamento em aberto (banco que não marca pendente, ou cartão
+    // recém-conectado): cai no número do banco.
+    const currentBalance = openItems.length > 0 ? round2(Math.max(open, 0)) : committedBalance;
+
+    // Vencimento: o do banco costuma ficar parado no da última fatura fechada;
+    // empurra mês a mês até chegar em hoje ou depois.
+    let dueDate: string | null = isDateString(account.bill_due_date) ? account.bill_due_date.slice(0, 10) : null;
+    const latestBill = bills[0]?.due_date;
+    if (latestBill && isDateString(latestBill) && (!dueDate || latestBill > dueDate)) dueDate = latestBill.slice(0, 10);
+    const today = isDateString(input.today) ? input.today.slice(0, 10) : "";
+    if (dueDate && today) {
+      for (let i = 0; i < 24 && addDays(dueDate, -CLOSING_DAYS_BEFORE_DUE) < today; i++) {
+        dueDate = addMonthsKeepDay(dueDate, 1);
+      }
+    }
+    const closingDate = dueDate ? addDays(dueDate, -CLOSING_DAYS_BEFORE_DUE) : null;
+
     const limitRaw = numOrNull(account.credit_limit);
     const availableRaw = numOrNull(account.available_credit_limit);
     const creditLimit = limitRaw === null ? null : round2(limitRaw);
     const availableLimit = availableRaw === null ? null : round2(availableRaw);
     let usedPct: number | null = null;
     if (creditLimit !== null && creditLimit > 0) {
-      const used = availableLimit !== null ? creditLimit - availableLimit : currentBalance;
+      const used = availableLimit !== null ? creditLimit - availableLimit : committedBalance;
       usedPct = round4(Math.max(used, 0) / creditLimit);
     }
 
@@ -788,7 +827,10 @@ function buildInvoices(input: SpendInput, prep: Prepared, month: string): CardIn
     invoices.push({
       account,
       currentBalance,
-      dueDate: isDateString(account.bill_due_date) ? account.bill_due_date.slice(0, 10) : null,
+      committedBalance,
+      openItems,
+      dueDate,
+      closingDate,
       creditLimit,
       availableLimit,
       usedPct,

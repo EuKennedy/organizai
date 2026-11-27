@@ -853,7 +853,7 @@ Deno.test("faturas: uma por cartão de crédito, com bills, histórico, top comp
   assertEquals(inv2.currentBalance, 0);
   assertEquals(inv2.creditLimit, null);
   assertEquals(inv2.usedPct, null);
-  assertEquals(inv2.dueDate, null);
+  assertEquals(inv2.dueDate, "2026-12-15"); // deduzido da última fatura (15/11) + 1 mês
   assertEquals(inv2.monthSpend, 0);
   assertEquals(inv2.bills.length, 1);
   assertEquals(inv2.history, []);
@@ -998,4 +998,30 @@ Deno.test("só dates (sem lançamentos): sequência e dias no limite ficam em ze
   );
   assertEquals(s.daily.streak, 0);
   assertEquals(s.daily.daysOk, 0);
+});
+
+Deno.test("fatura aberta = lançamentos pendentes do cartão (não o saldo comprometido) e vencimento rola", () => {
+  const card: BankAccount = {
+    id: "card1", couple_id: "c1", connection_id: "conn1", external_id: "x", type: "CREDIT", subtype: "CREDIT_CARD",
+    name: "PicPay", number_last4: "6021", balance: 2469, currency_code: "BRL", credit_limit: 2483,
+    available_credit_limit: 14, bill_due_date: "2026-11-10", hidden: false, created_at: "", updated_at: "",
+  };
+  const s = buildMonthSummary(
+    input({
+      accounts: [card],
+      transactions: [
+        tx({ bank_account_id: "card1", status: "pending", amount: 249.7, date: "2026-10-31", description: "Cantina" }),
+        tx({ bank_account_id: "card1", status: "pending", amount: 296.8, date: "2026-11-09", installment: "1/4" }),
+        tx({ bank_account_id: "card1", status: "pending", amount: 1619.54, type: "income", ignored: true, date: "2026-11-06", description: "PAGAMENTO DE FATURA" }),
+        tx({ bank_account_id: "card1", status: "posted", amount: 20.99, date: "2026-10-25", description: "99 food" }),
+      ],
+    }),
+    "2026-11"
+  );
+  const inv = s.invoices[0]!;
+  assertEquals(inv.currentBalance, 546.5);
+  assertEquals(inv.committedBalance, 2469);
+  assertEquals(inv.dueDate, "2026-12-10");
+  assertEquals(inv.closingDate, "2026-12-03");
+  assertEquals(inv.openItems.length, 2);
 });

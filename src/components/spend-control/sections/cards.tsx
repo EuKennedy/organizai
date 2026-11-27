@@ -452,7 +452,7 @@ function CardTile({ invoice, today }: { invoice: CardInvoice; today: string }) {
           {invoice.dueDate && due ? (
             <>
               <p className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-                Vence {shortDate(invoice.dueDate)}
+                {invoice.closingDate ? `Fecha ${shortDate(invoice.closingDate)} · ` : ""}Vence {shortDate(invoice.dueDate)}
               </p>
               <p
                 className={cn(
@@ -520,6 +520,12 @@ function LimitUsage({ invoice }: { invoice: CardInvoice }) {
         </span>
         <span className="sc-num">de {formatBRL(creditLimit)}</span>
       </div>
+      {invoice.committedBalance > invoice.currentBalance + 0.01 && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          <span className="sc-num font-semibold text-foreground">{formatBRL(invoice.committedBalance)}</span> comprometidos
+          no limite, contando as parcelas das próximas faturas.
+        </p>
+      )}
     </div>
   );
 }
