@@ -1,13 +1,11 @@
 /**
- * Cofre privado das finanças (cliente).
+ * Cofre privado das finanças (cliente) — desbloqueio por PIN.
  *
  * O token da sessão privada fica só neste aparelho (localStorage) e vai no
  * header `x-private-token` de toda request ao Supabase (ver lib/supabase.ts).
- * As policies do banco (migration v19) só liberam as tabelas financeiras
- * com um token válido — quem não tem a passkey (Face ID no iCloud do dono)
- * não lê nem escreve nada de finanças, nem pela API.
+ * As policies do banco (migrations v19/v20) só liberam as tabelas financeiras
+ * com um token válido — sem o PIN, nada de finanças sai do banco.
  */
-import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { supabase } from "@/lib/supabase";
 import { getPrivateToken, setPrivateToken } from "@/lib/private-token";
 
@@ -15,7 +13,6 @@ export { getPrivateToken } from "@/lib/private-token";
 
 const listeners = new Set<() => void>();
 
-/** Avisa quem está ouvindo (useSyncExternalStore) que o token mudou. */
 function emit() {
   for (const l of listeners) l();
 }
@@ -37,34 +34,49 @@ function saveToken(token: string | null) {
   emit();
 }
 
+/** Erro da função com os campos extras (tentativas restantes, bloqueio…). */
+export class VaultError extends Error {
+  attemptsLeft?: number;
+  lockedUntil?: string;
+  constructor(message: string, attemptsLeft?: number, lockedUntil?: string) {
+    super(message);
+    this.attemptsLeft = attemptsLeft;
+    this.lockedUntil = lockedUntil;
+  }
+}
+
 async function call<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const { data, error } = await supabase.functions.invoke("private-vault", {
     body: { action, ...payload },
   });
   if (error) {
     let message = error.message;
+    let attemptsLeft: number | undefined;
+    let lockedUntil: string | undefined;
     const ctx = (error as { context?: Response }).context;
     if (ctx && typeof ctx.json === "function") {
       try {
         const body = await ctx.json();
         if (body?.error) message = body.error;
+        if (typeof body?.attemptsLeft === "number") attemptsLeft = body.attemptsLeft;
+        if (typeof body?.lockedUntil === "string") lockedUntil = body.lockedUntil;
       } catch {
         // ignore
       }
     }
-    throw new Error(message);
+    throw new VaultError(message, attemptsLeft, lockedUntil);
   }
   if (data && typeof data === "object" && "error" in data && data.error) {
-    throw new Error(String(data.error));
+    throw new VaultError(String(data.error));
   }
   return data as T;
 }
 
 export interface VaultStatus {
-  hasPasskeys: boolean;
+  hasPin: boolean;
   unlocked: boolean;
   expiresAt: string | null;
-  devices: { label: string | null; createdAt: string; lastUsedAt: string | null }[];
+  lockedUntil: string | null;
 }
 
 export function deviceLabel(): string {
@@ -77,11 +89,6 @@ export function deviceLabel(): string {
   return "Navegador";
 }
 
-/** O navegador sabe usar passkeys? */
-export function passkeysSupported(): boolean {
-  return typeof window !== "undefined" && typeof window.PublicKeyCredential === "function";
-}
-
 export async function fetchVaultStatus(): Promise<VaultStatus> {
   const status = await call<VaultStatus>("status");
   // Token vencido/revogado no servidor → limpa o local.
@@ -89,34 +96,26 @@ export async function fetchVaultStatus(): Promise<VaultStatus> {
   return status;
 }
 
-/** Face ID / Touch ID com a passkey existente → abre o cofre. */
-export async function unlockWithPasskey(): Promise<void> {
-  const optionsJSON = await call<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("auth_options");
-  const response = await startAuthentication({ optionsJSON });
-  const { token } = await call<{ token: string; expiresAt: string }>("auth_verify", {
-    response,
+/** Abre o cofre com o PIN. */
+export async function unlockWithPin(pin: string): Promise<void> {
+  const { token } = await call<{ token: string; expiresAt: string }>("unlock", {
+    pin,
     label: deviceLabel(),
   });
   saveToken(token);
 }
 
 /**
- * Cria uma passkey neste aparelho (vai pro iCloud Keychain no iPhone/Mac).
- * Primeira vez: exige o código de configuração. Depois: exige o cofre aberto.
+ * Cria ou troca o PIN. Com o cofre aberto, troca direto. Sem PIN ainda (ou
+ * esqueceu), precisa do código de recuperação. Já deixa o cofre aberto.
  */
-export async function registerPasskey(code?: string): Promise<{ backedUp: boolean }> {
-  const payload = code ? { code } : {};
-  const optionsJSON = await call<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
-    "register_options",
-    payload
-  );
-  const response = await startRegistration({ optionsJSON });
-  const { token, backedUp } = await call<{ token: string; expiresAt: string; backedUp: boolean }>(
-    "register_verify",
-    { ...payload, response, label: deviceLabel() }
-  );
+export async function setPin(pin: string, code?: string): Promise<void> {
+  const { token } = await call<{ token: string; expiresAt: string }>("set_pin", {
+    pin,
+    ...(code ? { code } : {}),
+    label: deviceLabel(),
+  });
   saveToken(token);
-  return { backedUp };
 }
 
 /** Fecha o cofre neste aparelho. */
@@ -137,15 +136,27 @@ export async function lockVaultEverywhere(): Promise<void> {
   }
 }
 
-/** Mensagem amigável pros erros do WebAuthn / função. */
+function formatTime(iso: string): string {
+  return new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+}
+
+/** Mensagem amigável pros erros do cofre. */
 export function vaultErrorMessage(err: unknown): string {
-  const name = err instanceof Error ? err.name : "";
   const message = err instanceof Error ? err.message : String(err);
-  if (name === "NotAllowedError" || /NotAllowedError|cancel|timed out/i.test(message)) {
-    return "Cancelado ou sem resposta. Tenta de novo.";
+  if (err instanceof VaultError) {
+    if (message === "WRONG_PIN") {
+      return err.attemptsLeft !== undefined && err.attemptsLeft <= 2
+        ? `PIN errado. Mais ${err.attemptsLeft} tentativa${err.attemptsLeft === 1 ? "" : "s"} antes de bloquear.`
+        : "PIN errado.";
+    }
+    if (message === "LOCKED") {
+      return err.lockedUntil
+        ? `Muitas tentativas erradas. Bloqueado até ${formatTime(err.lockedUntil)}.`
+        : "Muitas tentativas erradas. Tenta mais tarde.";
+    }
   }
-  if (name === "InvalidStateError") return "Esse aparelho já tem uma passkey do cofre.";
-  if (message === "NO_PASSKEY") return "O cofre ainda não foi configurado.";
-  if (message === "CODE_REQUIRED") return "Digite o código de configuração.";
+  if (message === "WRONG_CODE") return "Código de recuperação incorreto.";
+  if (message === "CODE_REQUIRED") return "Digite o código de recuperação.";
+  if (message === "NO_PIN") return "Ainda não tem PIN. Crie um primeiro.";
   return message || "Não deu certo. Tenta de novo.";
 }

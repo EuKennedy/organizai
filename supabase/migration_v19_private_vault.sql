@@ -1,5 +1,8 @@
 -- =============================================================================
--- V19: Cofre privado (finanças só com Face ID / Touch ID)
+-- V19: Cofre privado das finanças
+--
+-- ATUALIZAÇÃO: a passkey foi trocada por PIN na migration v20. As policies e
+-- as sessões privadas daqui continuam valendo.
 --
 -- O casal usa UMA conta compartilhada, então RLS por usuário não separa
 -- ninguém. A separação passa a ser por "sessão privada":

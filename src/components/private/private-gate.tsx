@@ -1,18 +1,18 @@
-import { useState, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { Fingerprint, KeyRound, Loader2, Lock, ShieldCheck, ScanFace } from "lucide-react";
+import { KeyRound, Loader2, Lock, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { usePrivateVault } from "@/hooks/use-private-vault";
-import { passkeysSupported, vaultErrorMessage } from "@/lib/private-vault";
+import { vaultErrorMessage } from "@/lib/private-vault";
 import { PrivateVaultContext } from "@/components/private/vault-context";
+import { PinInput } from "@/components/private/pin-input";
 import { Input } from "@/components/ui/input";
 import { btnPrimary, btnGhost } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 
 /**
- * Tranca as telas de finanças atrás de uma passkey (Face ID / Touch ID).
- * Os filhos só montam com o cofre aberto, então nenhum hook de finanças
- * dispara request sem o token.
+ * Tranca as telas de finanças atrás de um PIN. Os filhos só montam com o
+ * cofre aberto, então nenhum hook de finanças dispara request sem o token.
  */
 export function PrivateGate({ children }: { children: ReactNode }) {
   const vault = usePrivateVault();
@@ -20,12 +20,7 @@ export function PrivateGate({ children }: { children: ReactNode }) {
   if (vault.phase === "unlocked") {
     return (
       <PrivateVaultContext.Provider
-        value={{
-          lock: vault.lock,
-          lockEverywhere: vault.lockEverywhere,
-          addDevice: vault.addDevice,
-          devices: vault.status?.devices ?? [],
-        }}
+        value={{ lock: vault.lock, lockEverywhere: vault.lockEverywhere, changePin: vault.changePin }}
       >
         {children}
       </PrivateVaultContext.Provider>
@@ -35,40 +30,12 @@ export function PrivateGate({ children }: { children: ReactNode }) {
   return <LockScreen vault={vault} />;
 }
 
-function LockScreen({ vault }: { vault: ReturnType<typeof usePrivateVault> }) {
-  const [busy, setBusy] = useState(false);
-  const [useCode, setUseCode] = useState(false);
-  const [code, setCode] = useState("");
-  const supported = passkeysSupported();
-  const isApple = /iPhone|iPad|Macintosh|Mac OS X/i.test(navigator.userAgent);
-  const settingUp = vault.phase === "setup" || useCode;
+type Vault = ReturnType<typeof usePrivateVault>;
 
-  const unlock = async () => {
-    setBusy(true);
-    try {
-      await vault.unlock();
-    } catch (err) {
-      toast.error(vaultErrorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const setup = async () => {
-    setBusy(true);
-    try {
-      const { backedUp } = await vault.setup(code);
-      toast.success(
-        backedUp
-          ? "Cofre criado. A passkey foi pro seu iCloud e já vale no Mac também."
-          : "Cofre criado neste aparelho."
-      );
-    } catch (err) {
-      toast.error(vaultErrorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+function LockScreen({ vault }: { vault: Vault }) {
+  const [recovering, setRecovering] = useState(false);
+  const creating = vault.phase === "setup";
+  const showCodeForm = creating || recovering;
 
   return (
     <div className="relative flex min-h-[70dvh] items-center justify-center overflow-hidden py-10">
@@ -88,20 +55,22 @@ function LockScreen({ vault }: { vault: ReturnType<typeof usePrivateVault> }) {
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/15 text-primary shadow-[0_0_40px_-6px_var(--primary)]">
           {vault.phase === "checking" ? (
             <Loader2 className="h-7 w-7 animate-spin" />
-          ) : settingUp ? (
+          ) : showCodeForm ? (
             <KeyRound className="h-7 w-7" />
           ) : (
             <Lock className="h-7 w-7" />
           )}
         </div>
 
-        <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.22em] text-primary/80">
-          Área privada
-        </p>
+        <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.22em] text-primary/80">Área privada</p>
         <h1 className="mt-1.5 text-[22px] font-semibold tracking-tight">
-          {settingUp ? (
+          {creating ? (
             <>
-              Criar seu <span className="font-serif italic text-primary">cofre</span>
+              Crie seu <span className="font-serif italic text-primary">PIN</span>
+            </>
+          ) : recovering ? (
+            <>
+              Novo <span className="font-serif italic text-primary">PIN</span>
             </>
           ) : (
             <>
@@ -110,9 +79,7 @@ function LockScreen({ vault }: { vault: ReturnType<typeof usePrivateVault> }) {
           )}
         </h1>
 
-        {vault.phase === "checking" && (
-          <p className="mt-2 text-sm text-muted-foreground">Conferindo o cofre…</p>
-        )}
+        {vault.phase === "checking" && <p className="mt-2 text-sm text-muted-foreground">Conferindo o cofre…</p>}
 
         {vault.phase === "error" && (
           <>
@@ -123,72 +90,130 @@ function LockScreen({ vault }: { vault: ReturnType<typeof usePrivateVault> }) {
           </>
         )}
 
-        {!supported && vault.phase !== "checking" && vault.phase !== "error" && (
-          <p className="mt-3 text-sm text-muted-foreground">
-            Este navegador não suporta passkeys. Abra no iPhone ou no Mac (Safari ou Chrome).
-          </p>
+        {vault.phase === "locked" && !recovering && (
+          <UnlockForm vault={vault} onForgot={() => setRecovering(true)} />
         )}
 
-        {supported && vault.phase === "locked" && !useCode && (
-          <>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Só abre com a passkey do seu Apple ID{isApple ? "." : " — use seu iPhone ou Mac."}
-            </p>
-            <button
-              onClick={unlock}
-              disabled={busy}
-              className={cn(btnPrimary, "mt-6 h-12 w-full text-[15px]")}
-            >
-              {busy ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                <ScanFace className="h-5 w-5" />
-              )}
-              {busy ? "Confirmando…" : "Abrir com Face ID"}
-            </button>
-            <button onClick={() => setUseCode(true)} className={cn(btnGhost, "mt-3 text-xs")}>
-              Perdi o acesso · usar código de recuperação
-            </button>
-          </>
-        )}
-
-        {supported && settingUp && (
-          <>
-            <p className="mt-2 text-sm text-muted-foreground">
-              {vault.phase === "setup"
-                ? "Digite o código de configuração. Depois o Face ID cria uma passkey que fica no seu iCloud e passa a valer no iPhone e no Mac."
-                : "Digite o código de recuperação para criar uma passkey nova neste aparelho."}
-            </p>
-            <Input
-              value={code}
-              onChange={(e) => setCode(e.target.value.toUpperCase())}
-              placeholder="XXXX-XXXX-XXXX-XXXX"
-              autoComplete="one-time-code"
-              autoCapitalize="characters"
-              spellCheck={false}
-              className="mt-5 h-12 text-center font-mono text-base tracking-[0.18em]"
-            />
-            <button
-              onClick={setup}
-              disabled={busy || code.replace(/[^A-Za-z0-9]/g, "").length < 8}
-              className={cn(btnPrimary, "mt-3 h-12 w-full text-[15px]")}
-            >
-              {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Fingerprint className="h-5 w-5" />}
-              {busy ? "Criando…" : "Criar passkey"}
-            </button>
-            {useCode && (
-              <button onClick={() => setUseCode(false)} className={cn(btnGhost, "mt-3 text-xs")}>
-                Voltar
-              </button>
-            )}
-          </>
+        {(creating || (vault.phase === "locked" && recovering)) && (
+          <CreatePinForm vault={vault} creating={creating} onCancel={() => setRecovering(false)} />
         )}
 
         <p className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground/70">
           <ShieldCheck className="h-3.5 w-3.5" />
-          Protegido no servidor: sem a passkey, os dados não saem do banco.
+          Protegido no servidor: sem o PIN, os dados não saem do banco.
         </p>
       </motion.div>
     </div>
+  );
+}
+
+function UnlockForm({ vault, onForgot }: { vault: Vault; onForgot: () => void }) {
+  const [pin, setPinValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const lockedUntil = vault.status?.lockedUntil ?? null;
+
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (pin.length < 4 || busy) return;
+    setBusy(true);
+    try {
+      await vault.unlock(pin);
+    } catch (err) {
+      toast.error(vaultErrorMessage(err));
+      setPinValue("");
+      void vault.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {lockedUntil
+          ? `Bloqueado por tentativas erradas até ${new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" }).format(new Date(lockedUntil))}.`
+          : "Digite seu PIN pra abrir."}
+      </p>
+      <PinInput
+        value={pin}
+        onChange={setPinValue}
+        onComplete={() => void submit()}
+        disabled={busy || !!lockedUntil}
+        autoFocus
+        label="PIN"
+        className="mt-6"
+      />
+      <button type="submit" disabled={busy || pin.length < 4 || !!lockedUntil} className={cn(btnPrimary, "mt-5 h-12 w-full text-[15px]")}>
+        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Lock className="h-5 w-5" />}
+        {busy ? "Abrindo…" : "Abrir"}
+      </button>
+      <button type="button" onClick={onForgot} className={cn(btnGhost, "mt-3 text-xs")}>
+        Esqueci o PIN
+      </button>
+    </form>
+  );
+}
+
+function CreatePinForm({ vault, creating, onCancel }: { vault: Vault; creating: boolean; onCancel: () => void }) {
+  const [code, setCode] = useState("");
+  const [pin, setPinValue] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const mismatch = confirm.length >= pin.length && pin.length >= 4 && confirm !== pin;
+  const ready = code.replace(/[^A-Za-z0-9]/g, "").length >= 8 && pin.length >= 4 && confirm === pin;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true);
+    try {
+      await vault.createPin(pin, code);
+      toast.success(creating ? "PIN criado. Controle de Gastos protegido." : "PIN trocado.");
+    } catch (err) {
+      toast.error(vaultErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="text-left">
+      <p className="mt-2 text-center text-sm text-muted-foreground">
+        {creating
+          ? "Use o código de recuperação que eu te passei e escolha um PIN de 4 a 8 números."
+          : "Digite o código de recuperação e escolha um PIN novo."}
+      </p>
+
+      <label className="mt-5 block text-xs font-medium text-muted-foreground" htmlFor="vault-code">
+        Código de recuperação
+      </label>
+      <Input
+        id="vault-code"
+        value={code}
+        onChange={(e) => setCode(e.target.value.toUpperCase())}
+        placeholder="XXXX-XXXX-XXXX-XXXX"
+        autoComplete="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        className="mt-1.5 h-12 text-center font-mono tracking-[0.16em]"
+      />
+
+      <p className="mt-4 text-xs font-medium text-muted-foreground">Novo PIN</p>
+      <PinInput value={pin} onChange={setPinValue} label="Novo PIN" className="mt-1.5" />
+
+      <p className="mt-4 text-xs font-medium text-muted-foreground">Repita o PIN</p>
+      <PinInput value={confirm} onChange={setConfirm} label="Repita o PIN" className="mt-1.5" />
+      {mismatch && <p className="mt-2 text-center text-xs text-rose-500">Os PINs não batem.</p>}
+
+      <button type="submit" disabled={!ready || busy} className={cn(btnPrimary, "mt-5 h-12 w-full text-[15px]")}>
+        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <KeyRound className="h-5 w-5" />}
+        {busy ? "Salvando…" : creating ? "Criar PIN" : "Salvar PIN novo"}
+      </button>
+      {!creating && (
+        <button type="button" onClick={onCancel} className={cn(btnGhost, "mt-3 w-full text-xs")}>
+          Voltar
+        </button>
+      )}
+    </form>
   );
 }

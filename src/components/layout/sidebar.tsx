@@ -23,11 +23,10 @@ import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/hooks/use-auth";
 import { InstallButton } from "@/components/install-prompt";
 import { CoupleLogo } from "@/components/couple-logo";
-import { DEVICE_TYPE } from "@/lib/supabase";
 
 const NAV_ITEMS = [
   { to: "/home", label: "Início", icon: Home },
-  { to: "/controle", label: "Controle de Gastos", icon: Wallet, private: true },
+  { to: "/controle", label: "Controle de Gastos", icon: Wallet },
   { to: "/dates", label: "Dates", icon: Heart },
   { to: "/gallery", label: "Galeria", icon: Images },
   { to: "/movies", label: "Filmes", icon: Film },
@@ -39,12 +38,6 @@ const NAV_ITEMS = [
   { to: "/settings", label: "Ajustes", icon: Settings },
 ] as const;
 
-/**
- * Controle de Gastos é privado do dono (iPhone/Mac, passkey no iCloud).
- * No Android da parceira o item nem aparece. Isso é só conforto visual: a
- * proteção de verdade é o cofre no servidor (migration v19 + PrivateGate).
- */
-const VISIBLE_NAV = NAV_ITEMS.filter((item) => !("private" in item && item.private) || DEVICE_TYPE !== "android");
 
 const CURRENT_LABEL: Record<string, string> = {
   "/home": "Início",
@@ -139,7 +132,7 @@ export function Sidebar() {
 
         {/* Nav */}
         <nav className="mt-2 flex-1 space-y-0.5 px-3">
-          {VISIBLE_NAV.map(({ to, label, icon: Icon }) => (
+          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}

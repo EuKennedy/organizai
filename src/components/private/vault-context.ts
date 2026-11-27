@@ -3,13 +3,13 @@ import { createContext, useContext } from "react";
 export interface PrivateVaultApi {
   lock: () => Promise<void>;
   lockEverywhere: () => Promise<void>;
-  addDevice: () => Promise<{ backedUp: boolean }>;
-  devices: { label: string | null; createdAt: string; lastUsedAt: string | null }[];
+  /** Troca o PIN (cofre aberto). Derruba as sessões dos outros aparelhos. */
+  changePin: (pin: string) => Promise<void>;
 }
 
 export const PrivateVaultContext = createContext<PrivateVaultApi | null>(null);
 
-/** Controles do cofre (bloquear etc.). Null fora do PrivateGate. */
+/** Controles do cofre (bloquear, trocar PIN). Null fora do PrivateGate. */
 export function usePrivateVaultControls(): PrivateVaultApi | null {
   return useContext(PrivateVaultContext);
 }

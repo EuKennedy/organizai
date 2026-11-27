@@ -4,9 +4,9 @@ import {
   getPrivateToken,
   lockVault,
   lockVaultEverywhere,
-  registerPasskey,
+  setPin,
   subscribePrivateToken,
-  unlockWithPasskey,
+  unlockWithPin,
   type VaultStatus,
 } from "@/lib/private-vault";
 
@@ -25,8 +25,7 @@ export function usePrivateVault() {
 
   const refresh = useCallback(async () => {
     try {
-      const s = await fetchVaultStatus();
-      setStatus(s);
+      setStatus(await fetchVaultStatus());
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não deu pra falar com o cofre");
@@ -61,31 +60,15 @@ export function usePrivateVault() {
   if (!settled) phase = "checking";
   else if (error && !status) phase = "error";
   else if (status?.unlocked && token) phase = "unlocked";
-  else if (status && !status.hasPasskeys) phase = "setup";
+  else if (status && !status.hasPin) phase = "setup";
   else phase = "locked";
 
-  const unlock = useCallback(async () => {
-    await unlockWithPasskey();
-  }, []);
+  const unlock = useCallback((pin: string) => unlockWithPin(pin), []);
+  const createPin = useCallback((pin: string, code: string) => setPin(pin, code), []);
+  /** Troca o PIN com o cofre aberto (sem código). */
+  const changePin = useCallback((pin: string) => setPin(pin), []);
+  const lock = useCallback(() => lockVault(), []);
+  const lockEverywhere = useCallback(() => lockVaultEverywhere(), []);
 
-  const setup = useCallback(async (code: string) => {
-    return registerPasskey(code);
-  }, []);
-
-  /** Adiciona outro aparelho (com o cofre aberto, sem código). */
-  const addDevice = useCallback(async () => {
-    const res = await registerPasskey();
-    await refresh();
-    return res;
-  }, [refresh]);
-
-  const lock = useCallback(async () => {
-    await lockVault();
-  }, []);
-
-  const lockEverywhere = useCallback(async () => {
-    await lockVaultEverywhere();
-  }, []);
-
-  return { phase, status, error, refresh, unlock, setup, addDevice, lock, lockEverywhere };
+  return { phase, status, error, refresh, unlock, createPin, changePin, lock, lockEverywhere };
 }
