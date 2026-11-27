@@ -32,6 +32,8 @@ export interface PluggyTransaction {
   creditCardMetadata?: {
     installmentNumber?: number | null;
     totalInstallments?: number | null;
+    purchaseDate?: string | null;
+    transactionDateTime?: string | null;
   } | null;
 }
 
@@ -72,6 +74,16 @@ export interface TransactionRow {
   status: "posted" | "pending";
   installment: string | null;
   ignored: boolean;
+  /** Quando aconteceu, com horário se o banco mandar (ISO). */
+  occurred_at: string | null;
+}
+
+/** Instante mais preciso que a Pluggy entrega (cartão costuma ter horário). */
+export function occurredAt(tx: PluggyTransaction): string | null {
+  for (const candidate of [tx.creditCardMetadata?.transactionDateTime, tx.date]) {
+    if (typeof candidate === "string" && !Number.isNaN(new Date(candidate).getTime())) return candidate;
+  }
+  return null;
 }
 
 const norm = (s: string) =>
@@ -222,5 +234,6 @@ export function mapTransaction(
     status: tx.status === "PENDING" ? "pending" : "posted",
     installment,
     ignored,
+    occurred_at: occurredAt(tx),
   };
 }
