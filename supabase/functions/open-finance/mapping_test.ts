@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { buildCategoryIndex, mapTransaction, toLocalDate, last4 } from "./mapping.ts";
+import { buildCategoryIndex, mapTransaction, ownerPrefixes, toLocalDate, last4 } from "./mapping.ts";
 
 const cats = buildCategoryIndex([
   { id: "05000000", description: "Transfers" },
@@ -55,4 +55,31 @@ Deno.test("unknown -> Outros; zero skipped; last4", () => {
   assertEquals(mapTransaction(bank, tx({ description: "QWERTY" }), cats)!.category, "Outros");
   assertEquals(mapTransaction(bank, tx({ amount: 0 }), cats), null);
   assertEquals(last4("1234-5678 9"), "6789");
+});
+
+Deno.test("crédito no cartão que não é pagamento abate a fatura (pula compra, devolução)", () => {
+  const pula = mapTransaction(card, tx({ amount: -249.7, description: "CREDITO PULA COMPRA" }), cats)!;
+  assertEquals([pula.type, pula.ignored], ["income", false]);
+  const ali = mapTransaction(card, tx({ amount: -128, description: "DL *AliExpress BR Alip" }), cats)!;
+  assertEquals([ali.type, ali.ignored], ["income", false]);
+  const pag = mapTransaction(card, tx({ amount: -1619.54, description: "PAGAMENTO DE FATURA" }), cats)!;
+  assertEquals([pag.type, pag.ignored], ["income", true]);
+});
+
+Deno.test("transferência pro próprio dono e Itaú→PicPay ficam fora dos totais", () => {
+  const owners = ownerPrefixes(["KENNEDY RODRIGUES GOMES TEIXEIRA"]);
+  assertEquals(owners, ["kennedy rodri"]);
+  const self = mapTransaction(card, tx({ amount: 50, description: "KENNEDY RODRI" }), cats, owners)!;
+  assertEquals(self.ignored, true);
+  const pixSelf = mapTransaction(bank, tx({ amount: -1100, description: "Pix enviado KENNEDY RODRIGUES GOMES TEIX" }), cats, owners)!;
+  assertEquals(pixSelf.ignored, true);
+  const picpay = mapTransaction(bank, tx({ amount: -931.36, description: "PICPAY INSTITUICAO DE PAGAMENTO S/A" }), cats, owners)!;
+  assertEquals(picpay.ignored, true);
+  const other = mapTransaction(bank, tx({ amount: -256, description: "Pix enviado MATHEUS FELLIPE" }), cats, owners)!;
+  assertEquals(other.ignored, false);
+});
+
+Deno.test("parcela pra FIDC conta como gasto (não investimento)", () => {
+  const r = mapTransaction(bank, tx({ amount: -195.25, description: "FACIO 4 FUNDO DE INVESTIMENTO EM DIREITOS CREDITOR", categoryId: "x" }), cats)!;
+  assertEquals([r.ignored, r.category], [false, "Taxas"]);
 });

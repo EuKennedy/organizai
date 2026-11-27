@@ -4,6 +4,8 @@
 export interface PluggyAccount {
   id: string;
   type: "BANK" | "CREDIT";
+  /** nome do titular, quando o banco informa */
+  owner?: string | null;
   subtype?: string | null;
   name: string;
   marketingName?: string | null;
@@ -34,6 +36,7 @@ export interface PluggyTransaction {
     totalInstallments?: number | null;
     purchaseDate?: string | null;
     transactionDateTime?: string | null;
+    billId?: string | null;
   } | null;
 }
 
@@ -76,7 +79,12 @@ export interface TransactionRow {
   ignored: boolean;
   /** Quando aconteceu, com horário se o banco mandar (ISO). */
   occurred_at: string | null;
+  /** Fatura do cartão (id da Pluggy) em que a compra caiu, quando informado. */
+  bill_external_id: string | null;
 }
+
+/** Crédito no cartão que é pagamento da fatura (não é estorno). */
+const CARD_BILL_PAYMENT = /pagamento (de |da )?fatura|pagamento recebido|pagto\.? ?fatura|pag\.? ?fatura|pagamento efetuado|pagamento cartao/;
 
 /** Instante mais preciso que a Pluggy entrega (cartão costuma ter horário). */
 export function occurredAt(tx: PluggyTransaction): string | null {
@@ -133,7 +141,6 @@ const DESCRIPTION_RULES: Array<[RegExp, string]> = [
 const IGNORE_CATEGORY = /credit card payment|same person transfer|investment/;
 const IGNORE_DESCRIPTION =
   /pagamento (de |da )?fatura|pgto\.? ?fatura|pag\.? ?fatura|fatura (do )?cartao|pagamento recebido|pagto cartao|pagamento cartao|aplicacao|resgate|rdb|cdb|tesouro direto|poupanca automatica|transf(erencia)? (entre|mesma) (contas|titularidade)/;
-const REFUND = /estorno|reembolso|cancelamento|devolucao|chargeback|cashback/;
 
 export function mapCategory(
   chain: string[] | undefined,
@@ -183,10 +190,29 @@ function cleanDescription(s: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+/** "KENNEDY RODRIGUES GOMES" → "kennedy rodri" (prefixo pra achar Pix pra si mesmo). */
+export function ownerPrefixes(owners: Array<string | null | undefined>): string[] {
+  const out = new Set<string>();
+  for (const o of owners) {
+    if (!o) continue;
+    const words = norm(o).replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean);
+    if (words.length >= 2) out.add(`${words[0]} ${(words[1] ?? "").slice(0, 5)}`);
+  }
+  return [...out];
+}
+
+function isCardAccount(account: Pick<PluggyAccount, "type">): boolean {
+  return account.type === "CREDIT";
+}
+
+/** Saída da conta corrente pro PicPay = pagar fatura do cartão ou guardar na conta PicPay. */
+const BANK_TO_PICPAY = /picpay instituicao de pagamento/;
+
 export function mapTransaction(
   account: Pick<PluggyAccount, "type">,
   tx: PluggyTransaction,
-  categories: CategoryIndex
+  categories: CategoryIndex,
+  owners: string[] = []
 ): TransactionRow | null {
   const amount = Number(tx.amountInAccountCurrency ?? tx.amount);
   if (!Number.isFinite(amount) || amount === 0) return null;
@@ -205,18 +231,25 @@ export function mapTransaction(
 
   let type: "income" | "expense" = outflow ? "expense" : "income";
   let ignored = IGNORE_CATEGORY.test(chainText) || IGNORE_DESCRIPTION.test(descText);
+  // Dinheiro indo pra uma conta/cartão do próprio dono não é gasto: o gasto
+  // de verdade aparece quando ele usa esse dinheiro (evita contar 2x).
+  const plain = descText.replace(/^(pix enviado|pix recebido|ted enviada|ted recebida)\s+/, "");
+  if (owners.some((p) => plain.startsWith(p))) ignored = true;
+  // FIDC ("fundo de investimento em direitos creditórios") recebe parcela de
+  // empréstimo/antecipação: é gasto, não investimento do dono.
+  const loanPayment = outflow && /direitos creditor|\bfidc\b/.test(descText);
+  if (loanPayment) ignored = false;
+  if (!isCardAccount(account) && outflow && BANK_TO_PICPAY.test(descText)) ignored = true;
 
-  // Crédito no cartão: estorno conta como entrada; o resto é pagamento da
-  // fatura (já contado do lado da conta corrente) → ignora.
+  // Crédito no cartão: pagamento da fatura fica fora (o dinheiro já saiu da
+  // conta corrente). Qualquer outro crédito (estorno, devolução, "pula
+  // compra"…) abate a fatura — o painel desconta das despesas.
   if (isCard && !outflow) {
-    if (REFUND.test(descText)) {
-      type = "income";
-    } else {
-      ignored = true;
-    }
+    type = "income";
+    ignored = CARD_BILL_PAYMENT.test(descText);
   }
 
-  const category = mapCategory(chain, tx.category, `${merchant ?? ""} ${description}`, type);
+  const category = loanPayment ? "Taxas" : mapCategory(chain, tx.category, `${merchant ?? ""} ${description}`, type);
 
   const n = tx.creditCardMetadata?.installmentNumber;
   const total = tx.creditCardMetadata?.totalInstallments;
@@ -235,5 +268,6 @@ export function mapTransaction(
     installment,
     ignored,
     occurred_at: occurredAt(tx),
+    bill_external_id: tx.creditCardMetadata?.billId ?? null,
   };
 }

@@ -30,6 +30,7 @@ import {
   buildCategoryIndex,
   last4,
   mapTransaction,
+  ownerPrefixes,
   type CategoryIndex,
   type PluggyAccount,
   type PluggyCategory,
@@ -394,6 +395,7 @@ async function syncConnection(conn: ConnectionRow): Promise<SyncResult> {
       ? isoDaysAgo(RESYNC_OVERLAP_DAYS, new Date(conn.last_synced_at))
       : isoDaysAgo(FIRST_SYNC_DAYS);
     const categories = await categoryIndex();
+    const owners = ownerPrefixes(accounts.map((a) => a.owner));
 
     for (const acc of accounts) {
       const local = accByExternal.get(acc.id);
@@ -402,7 +404,7 @@ async function syncConnection(conn: ConnectionRow): Promise<SyncResult> {
       result.fetched += txs.length;
 
       const rows = txs
-        .map((tx) => mapTransaction(acc, tx, categories))
+        .map((tx) => mapTransaction(acc, tx, categories, owners))
         .filter((r): r is TransactionRow => r !== null)
         .map((r) => ({ ...r, couple_id: conn.couple_id, user_id: conn.user_id, bank_account_id: local.id }));
 
