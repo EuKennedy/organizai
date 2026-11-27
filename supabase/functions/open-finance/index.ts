@@ -11,14 +11,18 @@
 //   cron           (header X-Cron-Secret) → sincroniza todas as conexões
 //   (webhook)      POST ?webhook=1&token=... vindo da Pluggy
 //
-// Deploy: supabase functions deploy open-finance --no-verify-jwt
-//   (o JWT do usuário é validado aqui dentro; o webhook da Pluggy não manda JWT)
+// Deploy: funciona com "Verify JWT" ligado ou desligado. O JWT do usuário é
+// sempre validado aqui dentro. Com "Verify JWT" LIGADO o gateway barra o
+// webhook da Pluggy (ela não manda JWT) — aí a atualização vem do cron diário
+// e do botão "Sincronizar". Pra receber o webhook, desligue "Verify JWT".
 //
-// Secrets necessários:
-//   PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET
-//   OPEN_FINANCE_WEBHOOK_TOKEN   (string aleatória, vai na URL do webhook)
-//   OPEN_FINANCE_CRON_SECRET     (string aleatória, usada pelo pg_cron)
-//   PLUGGY_WEBHOOK_SIGNING_SECRET (opcional, whsec_..., valida X-Pluggy-Signature)
+// Config: variáveis de ambiente OU Supabase Vault (nomes `organizai_of_*`,
+// ver migration v17). As credenciais da Pluggy são gravadas no Vault pelo
+// próprio app (ação `configure`), então não precisa mexer em secrets à mão.
+//   PLUGGY_CLIENT_ID / PLUGGY_CLIENT_SECRET      → organizai_of_pluggy_client_id / _secret
+//   OPEN_FINANCE_WEBHOOK_TOKEN                   → organizai_of_webhook_token
+//   OPEN_FINANCE_CRON_SECRET                     → organizai_of_cron_secret
+//   PLUGGY_WEBHOOK_SIGNING_SECRET (opcional)     → organizai_of_webhook_signing_secret
 //   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (auto-injetados)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -37,11 +41,6 @@ import {
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
 const PLUGGY_API = "https://api.pluggy.ai";
-const CLIENT_ID = Deno.env.get("PLUGGY_CLIENT_ID") ?? "";
-const CLIENT_SECRET = Deno.env.get("PLUGGY_CLIENT_SECRET") ?? "";
-const WEBHOOK_TOKEN = Deno.env.get("OPEN_FINANCE_WEBHOOK_TOKEN") ?? "";
-const CRON_SECRET = Deno.env.get("OPEN_FINANCE_CRON_SECRET") ?? "";
-const SIGNING_SECRET = Deno.env.get("PLUGGY_WEBHOOK_SIGNING_SECRET") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
@@ -68,6 +67,52 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+// -----------------------------------------------------------------------------
+// Runtime config (env → Vault)
+// -----------------------------------------------------------------------------
+interface RuntimeConfig {
+  clientId: string;
+  clientSecret: string;
+  webhookToken: string;
+  cronSecret: string;
+  signingSecret: string;
+}
+
+const FUNCTION_URL = `${SUPABASE_URL}/functions/v1/open-finance`;
+let cachedConfig: { value: RuntimeConfig; exp: number } | null = null;
+
+async function runtimeConfig(force = false): Promise<RuntimeConfig> {
+  if (!force && cachedConfig && cachedConfig.exp > Date.now()) return cachedConfig.value;
+  let vault: Record<string, string> = {};
+  try {
+    const { data, error } = await admin.rpc("of_runtime_config");
+    if (error) throw new Error(error.message);
+    vault = (data ?? {}) as Record<string, string>;
+    // Registra a própria URL pro pg_cron conseguir chamar a função.
+    if (vault.organizai_of_function_url !== FUNCTION_URL) {
+      await admin.rpc("of_set_secret", { p_name: "organizai_of_function_url", p_value: FUNCTION_URL });
+    }
+    // Chave pública (anon): o pg_cron manda no Authorization pra passar pelo
+    // "Verify JWT" do gateway quando ele estiver ligado.
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    if (anonKey && vault.organizai_of_anon_key !== anonKey) {
+      await admin.rpc("of_set_secret", { p_name: "organizai_of_anon_key", p_value: anonKey });
+    }
+  } catch (err) {
+    console.warn("[open-finance] vault config unavailable", err);
+  }
+  const pick = (env: string, key: string) => Deno.env.get(env) || vault[key] || "";
+  const value: RuntimeConfig = {
+    clientId: pick("PLUGGY_CLIENT_ID", "organizai_of_pluggy_client_id"),
+    clientSecret: pick("PLUGGY_CLIENT_SECRET", "organizai_of_pluggy_client_secret"),
+    webhookToken: pick("OPEN_FINANCE_WEBHOOK_TOKEN", "organizai_of_webhook_token"),
+    cronSecret: pick("OPEN_FINANCE_CRON_SECRET", "organizai_of_cron_secret"),
+    signingSecret: pick("PLUGGY_WEBHOOK_SIGNING_SECRET", "organizai_of_webhook_signing_secret"),
+  };
+  cachedConfig = { value, exp: Date.now() + 60_000 };
+  return value;
+}
+
 class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -79,21 +124,33 @@ class HttpError extends Error {
 // -----------------------------------------------------------------------------
 let cachedApiKey: { key: string; exp: number } | null = null;
 
-async function pluggyApiKey(): Promise<string> {
-  if (!CLIENT_ID || !CLIENT_SECRET) {
-    throw new HttpError(500, "PLUGGY_CLIENT_ID / PLUGGY_CLIENT_SECRET não configurados na Edge Function");
-  }
-  if (cachedApiKey && cachedApiKey.exp > Date.now()) return cachedApiKey.key;
+async function pluggyAuth(clientId: string, clientSecret: string): Promise<string> {
   const res = await fetch(`${PLUGGY_API}/auth`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET }),
+    body: JSON.stringify({ clientId, clientSecret }),
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new HttpError(502, `Falha ao autenticar na Pluggy (${res.status}): ${text.slice(0, 200)}`);
+    const expired = text.includes("CLIENT_SECRET_EXPIRED");
+    throw new HttpError(
+      expired ? 409 : 502,
+      expired
+        ? "O Client Secret da Pluggy expirou. Gere um novo no painel da Pluggy e cadastre de novo."
+        : `A Pluggy recusou as credenciais (${res.status}). Confira o Client ID e o Client Secret.`
+    );
   }
   const { apiKey } = await res.json();
+  return apiKey as string;
+}
+
+async function pluggyApiKey(): Promise<string> {
+  if (cachedApiKey && cachedApiKey.exp > Date.now()) return cachedApiKey.key;
+  const cfg = await runtimeConfig();
+  if (!cfg.clientId || !cfg.clientSecret) {
+    throw new HttpError(412, "PLUGGY_NOT_CONFIGURED");
+  }
+  const apiKey = await pluggyAuth(cfg.clientId, cfg.clientSecret);
   // Vale 2h; renovamos com folga.
   cachedApiKey = { key: apiKey, exp: Date.now() + 100 * 60 * 1000 };
   return apiKey;
@@ -212,16 +269,17 @@ async function hmacHex(secret: string, message: string): Promise<string> {
 
 async function verifyWebhook(req: Request, rawBody: string): Promise<boolean> {
   const url = new URL(req.url);
-  if (WEBHOOK_TOKEN && safeEqual(url.searchParams.get("token") ?? "", WEBHOOK_TOKEN)) return true;
+  const cfg = await runtimeConfig();
+  if (cfg.webhookToken && safeEqual(url.searchParams.get("token") ?? "", cfg.webhookToken)) return true;
 
   const sigHeader = req.headers.get("X-Pluggy-Signature");
-  if (SIGNING_SECRET && sigHeader) {
+  if (cfg.signingSecret && sigHeader) {
     const parts = Object.fromEntries(
       sigHeader.split(",").map((p) => p.trim().split("=") as [string, string])
     );
     const t = Number(parts.t);
     if (!t || Math.abs(Date.now() / 1000 - t) > 300) return false;
-    const expected = await hmacHex(SIGNING_SECRET, `${parts.t}.${rawBody}`);
+    const expected = await hmacHex(cfg.signingSecret, `${parts.t}.${rawBody}`);
     return safeEqual(expected, parts.v1 ?? "");
   }
   return false;
@@ -338,6 +396,8 @@ async function syncConnection(conn: ConnectionRow): Promise<SyncResult> {
         result.changed += Number(data ?? 0);
       }
 
+      if (acc.type === "CREDIT") await syncBills(conn, acc.id, local.id);
+
       // Pendentes que sumiram no banco (compra cancelada / virou outra id).
       const seen = new Set(rows.map((r) => r.external_id));
       const { data: pending } = await admin
@@ -372,6 +432,37 @@ async function syncConnection(conn: ConnectionRow): Promise<SyncResult> {
   return result;
 }
 
+interface PluggyBill {
+  id: string;
+  dueDate?: string | null;
+  totalAmount?: number | null;
+  minimumPaymentAmount?: number | null;
+}
+
+/** Faturas fechadas do cartão. Opcional: se a Pluggy não entregar, segue sem. */
+async function syncBills(conn: ConnectionRow, pluggyAccountId: string, localAccountId: string) {
+  try {
+    const res = await pluggy<{ results?: PluggyBill[] }>(
+      `/bills?accountId=${encodeURIComponent(pluggyAccountId)}`
+    );
+    const rows = (res.results ?? [])
+      .filter((b) => b.id && b.dueDate && Number.isFinite(Number(b.totalAmount)))
+      .map((b) => ({
+        couple_id: conn.couple_id,
+        bank_account_id: localAccountId,
+        external_id: b.id,
+        due_date: b.dueDate!.slice(0, 10),
+        total_amount: Number(b.totalAmount),
+        minimum_payment: b.minimumPaymentAmount ?? null,
+      }));
+    if (rows.length === 0) return;
+    const { error } = await admin.from("card_bills").upsert(rows, { onConflict: "external_id" });
+    if (error) console.warn("[open-finance] card_bills upsert", error.message);
+  } catch (err) {
+    console.warn("[open-finance] bills unavailable", err instanceof Error ? err.message : err);
+  }
+}
+
 async function syncWhere(filter: { coupleId?: string; connectionId?: string; itemId?: string }) {
   let q = admin.from("bank_connections").select("id, couple_id, user_id, item_id, last_synced_at");
   if (filter.coupleId) q = q.eq("couple_id", filter.coupleId);
@@ -389,14 +480,41 @@ async function syncWhere(filter: { coupleId?: string; connectionId?: string; ite
 // -----------------------------------------------------------------------------
 // Handlers
 // -----------------------------------------------------------------------------
-function webhookUrl(): string | undefined {
-  if (!WEBHOOK_TOKEN) return undefined;
-  return `${SUPABASE_URL}/functions/v1/open-finance?webhook=1&token=${encodeURIComponent(WEBHOOK_TOKEN)}`;
+async function webhookUrl(): Promise<string | undefined> {
+  const { webhookToken } = await runtimeConfig();
+  if (!webhookToken) return undefined;
+  return `${FUNCTION_URL}?webhook=1&token=${encodeURIComponent(webhookToken)}`;
+}
+
+async function handleStatus() {
+  const cfg = await runtimeConfig();
+  return { configured: !!(cfg.clientId && cfg.clientSecret) };
+}
+
+async function handleConfigure(body: { clientId?: string; clientSecret?: string }) {
+  const clientId = body.clientId?.trim() ?? "";
+  const clientSecret = body.clientSecret?.trim() ?? "";
+  if (!clientId || !clientSecret) throw new HttpError(400, "Informe o Client ID e o Client Secret");
+  if (clientId.length > 200 || clientSecret.length > 200) throw new HttpError(400, "Credenciais inválidas");
+
+  // Só grava se a Pluggy aceitar.
+  const apiKey = await pluggyAuth(clientId, clientSecret);
+
+  for (const [name, value] of [
+    ["organizai_of_pluggy_client_id", clientId],
+    ["organizai_of_pluggy_client_secret", clientSecret],
+  ]) {
+    const { error } = await admin.rpc("of_set_secret", { p_name: name, p_value: value });
+    if (error) throw new Error(`Não foi possível salvar as credenciais: ${error.message}`);
+  }
+  cachedConfig = null;
+  cachedApiKey = { key: apiKey, exp: Date.now() + 100 * 60 * 1000 };
+  return { configured: true };
 }
 
 async function handleConnectToken(caller: Caller, body: { itemId?: string }) {
   const options: Record<string, unknown> = { clientUserId: caller.userId, avoidDuplicates: true };
-  const hook = webhookUrl();
+  const hook = await webhookUrl();
   if (hook) options.webhookUrl = hook;
 
   const payload: Record<string, unknown> = { options };
@@ -581,7 +699,8 @@ Deno.serve(async (req) => {
   try {
     // --- Cron ----------------------------------------------------------------
     if (body.action === "cron") {
-      if (!CRON_SECRET || !safeEqual(req.headers.get("X-Cron-Secret") ?? "", CRON_SECRET)) {
+      const { cronSecret } = await runtimeConfig();
+      if (!cronSecret || !safeEqual(req.headers.get("X-Cron-Secret") ?? "", cronSecret)) {
         return json({ error: "unauthorized" }, 401);
       }
       const work = syncWhere({}).catch((err) => console.error("[open-finance] cron failed", err));
@@ -592,6 +711,10 @@ Deno.serve(async (req) => {
 
     const caller = await requireUser(req);
     switch (body.action) {
+      case "status":
+        return json(await handleStatus());
+      case "configure":
+        return json(await handleConfigure(body as { clientId?: string; clientSecret?: string }));
       case "connect_token":
         return json(await handleConnectToken(caller, body as { itemId?: string }));
       case "register_item":

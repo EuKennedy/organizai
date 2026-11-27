@@ -16,7 +16,14 @@ import { toast } from "sonner";
 import { formatDistanceToNow, parseISO, format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useTheme } from "@/hooks/use-theme";
-import { openFinance, openPluggyConnect, describeConnectionStatus } from "@/lib/open-finance";
+import {
+  openFinance,
+  openPluggyConnect,
+  describeConnectionStatus,
+  PLUGGY_NOT_CONFIGURED,
+} from "@/lib/open-finance";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,6 +66,7 @@ export function BankConnections({
   const { theme } = useTheme();
   const [connecting, setConnecting] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<BankConnection | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
 
   const startConnect = async (updateItem?: string) => {
     setConnecting(true);
@@ -94,11 +102,27 @@ export function BankConnections({
         },
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível abrir o Pluggy Connect");
+      const message = err instanceof Error ? err.message : "";
+      if (message === PLUGGY_NOT_CONFIGURED) {
+        setSetupOpen(true);
+      } else {
+        toast.error(message || "Não foi possível abrir o Pluggy Connect");
+      }
     } finally {
       setConnecting(false);
     }
   };
+
+  const setupDialog = (
+    <PluggySetupDialog
+      open={setupOpen}
+      onOpenChange={setSetupOpen}
+      onConfigured={() => {
+        setSetupOpen(false);
+        void startConnect();
+      }}
+    />
+  );
 
   const handleSync = async () => {
     const id = toast.loading("Sincronizando com o banco…");
@@ -150,6 +174,7 @@ export function BankConnections({
             {connecting ? "Abrindo…" : "Conectar banco"}
           </button>
         </div>
+        {setupDialog}
       </div>
     );
   }
@@ -266,12 +291,124 @@ export function BankConnections({
         Open Finance regulado pelo Banco Central · acesso somente leitura
       </p>
 
+      {setupDialog}
       <DisconnectDialog
         connection={disconnectTarget}
         onClose={() => setDisconnectTarget(null)}
         onDone={onChanged}
       />
     </div>
+  );
+}
+
+function PluggySetupDialog({
+  open,
+  onOpenChange,
+  onConfigured,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfigured: () => void;
+}) {
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await openFinance.configure(clientId.trim(), clientSecret.trim());
+      setClientId("");
+      setClientSecret("");
+      toast.success("Pluggy configurada");
+      onConfigured();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível salvar");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Ligar o Open Finance</DialogTitle>
+          <DialogDescription>
+            Só na primeira vez. As chaves ficam criptografadas no servidor e nunca voltam pro
+            navegador.
+          </DialogDescription>
+        </DialogHeader>
+        <ol className="space-y-2.5 text-[13px] text-muted-foreground">
+          <li>
+            <span className="font-semibold text-foreground">1.</span> Crie sua conta em{" "}
+            <a
+              href="https://meu.pluggy.ai"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-primary underline underline-offset-2"
+            >
+              meu.pluggy.ai
+            </a>{" "}
+            e conecte lá seus bancos e cartões (a autorização é no app do banco).
+          </li>
+          <li>
+            <span className="font-semibold text-foreground">2.</span> Em{" "}
+            <a
+              href="https://dashboard.pluggy.ai"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-primary underline underline-offset-2"
+            >
+              dashboard.pluggy.ai
+            </a>
+            , crie uma aplicação, habilite o conector <strong>MeuPluggy</strong> e libere este
+            endereço em “Allowed origins”:{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-[11px] text-foreground">
+              {window.location.origin}
+            </code>
+          </li>
+          <li>
+            <span className="font-semibold text-foreground">3.</span> Cole aqui o Client ID e o
+            Client Secret da aplicação.
+          </li>
+        </ol>
+        <div className="space-y-3 pt-1">
+          <div className="space-y-1.5">
+            <Label className="text-xs" htmlFor="pluggy-client-id">
+              Client ID
+            </Label>
+            <Input
+              id="pluggy-client-id"
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs" htmlFor="pluggy-client-secret">
+              Client Secret
+            </Label>
+            <Input
+              id="pluggy-client-secret"
+              type="password"
+              value={clientSecret}
+              onChange={(e) => setClientSecret(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <button
+            onClick={save}
+            disabled={busy || !clientId.trim() || !clientSecret.trim()}
+            className={cn(btnPrimary, "w-full")}
+          >
+            {busy ? "Validando na Pluggy…" : "Salvar e conectar banco"}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

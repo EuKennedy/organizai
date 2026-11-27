@@ -125,6 +125,12 @@ export interface Transaction {
   ignored?: boolean;
   /** Casal editou categoria/ignored na mão — a sync não sobrescreve */
   user_edited?: boolean;
+  /** Gasto do relacionamento (Controle de Gastos) */
+  relationship?: boolean;
+  /** Besteira: null/undefined = automático, true/false = decisão manual */
+  silly?: boolean | null;
+  /** Observação / justificativa do lançamento */
+  note?: string | null;
 }
 
 export interface BankConnection {

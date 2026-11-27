@@ -37,7 +37,14 @@ export interface SyncResult {
   error?: string;
 }
 
+/** Erro devolvido pela função quando as credenciais da Pluggy ainda não foram cadastradas. */
+export const PLUGGY_NOT_CONFIGURED = "PLUGGY_NOT_CONFIGURED";
+
 export const openFinance = {
+  status: () => call<{ configured: boolean }>("status"),
+  /** Valida as credenciais na Pluggy e guarda no Vault do Supabase (nunca no browser). */
+  configure: (clientId: string, clientSecret: string) =>
+    call<{ configured: boolean }>("configure", { clientId, clientSecret }),
   connectToken: (itemId?: string) =>
     call<{ accessToken: string }>("connect_token", itemId ? { itemId } : {}),
   registerItem: (itemId: string) =>

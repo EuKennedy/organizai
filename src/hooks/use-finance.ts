@@ -49,7 +49,8 @@ export function useTransactions() {
   useRealtimeRefetch(couple?.id ?? null, ["transactions"], fetchTransactions);
 
   const addTransaction = async (
-    t: Pick<Transaction, "amount" | "category" | "description" | "date" | "type">
+    t: Pick<Transaction, "amount" | "category" | "description" | "date" | "type"> &
+      Partial<Pick<Transaction, "relationship" | "silly" | "note">>
   ) => {
     if (!user || !couple) return;
     const { error } = await supabase
@@ -61,7 +62,12 @@ export function useTransactions() {
 
   const updateTransaction = async (
     id: string,
-    updates: Partial<Pick<Transaction, "category" | "description" | "ignored" | "amount" | "date" | "type">>
+    updates: Partial<
+      Pick<
+        Transaction,
+        "category" | "description" | "ignored" | "amount" | "date" | "type" | "relationship" | "silly" | "note"
+      >
+    >
   ) => {
     const current = transactions.find((t) => t.id === id);
     // Edição em transação importada trava category/ignored contra a sync.

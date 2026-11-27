@@ -245,15 +245,80 @@ begin
 end $$;
 
 -- -----------------------------------------------------------------------------
--- 7. (Opcional) Sync diária via pg_cron
+-- 7. Config de runtime no Vault
 --
--- Webhook da Pluggy já dispara a sync quando o banco atualiza. O cron é a
--- rede de segurança. Pra ativar, rode UMA vez no SQL Editor:
+-- Todos os segredos da integração vivem no Supabase Vault (criptografado),
+-- com nome `organizai_of_*`:
+--   organizai_of_webhook_token        gerado aqui, vai na URL do webhook
+--   organizai_of_cron_secret          gerado aqui, usado pelo pg_cron
+--   organizai_of_function_url         ) a Edge Function registra sozinha
+--   organizai_of_anon_key             ) (chave pública, pro cron passar no gateway)
+--   organizai_of_pluggy_client_id     ) gravados pelo app (tela "Conectar
+--   organizai_of_pluggy_client_secret ) banco") via Edge Function
 --
---   select vault.create_secret('https://SEU-PROJETO.supabase.co/functions/v1/open-finance', 'organizai_open_finance_url');
---   select vault.create_secret('MESMO_VALOR_DO_OPEN_FINANCE_CRON_SECRET', 'organizai_open_finance_cron_secret');
---
--- Sem esses secrets, o tick vira no-op (safe by default).
+-- Só a service role (Edge Function) lê ou grava. O browser nunca vê.
+-- -----------------------------------------------------------------------------
+create extension if not exists "supabase_vault" with schema vault;
+
+create or replace function public.of_runtime_config()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, vault
+as $$
+  select coalesce(jsonb_object_agg(name, decrypted_secret), '{}'::jsonb)
+  from vault.decrypted_secrets
+  where name like 'organizai\_of\_%'
+$$;
+
+create or replace function public.of_set_secret(p_name text, p_value text)
+returns void
+language plpgsql
+security definer
+set search_path = public, vault
+as $$
+declare
+  existing uuid;
+begin
+  if p_name not like 'organizai\_of\_%' then
+    raise exception 'nome de secret inválido';
+  end if;
+  if p_value is null or length(p_value) = 0 then
+    raise exception 'valor vazio';
+  end if;
+  select id into existing from vault.secrets where name = p_name limit 1;
+  if existing is null then
+    perform vault.create_secret(p_value, p_name);
+  else
+    perform vault.update_secret(existing, p_value);
+  end if;
+end;
+$$;
+
+revoke all on function public.of_runtime_config() from public, anon, authenticated;
+revoke all on function public.of_set_secret(text, text) from public, anon, authenticated;
+grant execute on function public.of_runtime_config() to service_role;
+grant execute on function public.of_set_secret(text, text) to service_role;
+
+-- Gera os segredos internos uma única vez (ninguém precisa digitar nada).
+do $$
+declare n text;
+begin
+  foreach n in array array['organizai_of_webhook_token', 'organizai_of_cron_secret']
+  loop
+    if not exists (select 1 from vault.secrets where name = n) then
+      perform vault.create_secret(
+        replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+        n
+      );
+    end if;
+  end loop;
+end $$;
+
+-- -----------------------------------------------------------------------------
+-- 8. Sync diária via pg_cron (rede de segurança; o webhook é o caminho normal)
+-- Sem URL registrada ainda, o tick vira no-op.
 -- -----------------------------------------------------------------------------
 create or replace function public.open_finance_cron_tick()
 returns void
@@ -262,23 +327,25 @@ security definer
 set search_path = public, extensions, vault
 as $$
 declare
-  fn_url text;
-  fn_secret text;
+  cfg jsonb := public.of_runtime_config();
+  fn_url text := cfg->>'organizai_of_function_url';
+  fn_secret text := cfg->>'organizai_of_cron_secret';
+  anon_key text := cfg->>'organizai_of_anon_key';
+  hdrs jsonb;
 begin
-  select decrypted_secret into fn_url
-    from vault.decrypted_secrets where name = 'organizai_open_finance_url' limit 1;
-  select decrypted_secret into fn_secret
-    from vault.decrypted_secrets where name = 'organizai_open_finance_cron_secret' limit 1;
   if fn_url is null or fn_secret is null then
     return;
   end if;
 
+  hdrs := jsonb_build_object('Content-Type', 'application/json', 'X-Cron-Secret', fn_secret);
+  -- Chave pública (anon): passa pelo "Verify JWT" do gateway se estiver ligado.
+  if anon_key is not null then
+    hdrs := hdrs || jsonb_build_object('Authorization', 'Bearer ' || anon_key, 'apikey', anon_key);
+  end if;
+
   perform net.http_post(
     url := fn_url,
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'X-Cron-Secret', fn_secret
-    ),
+    headers := hdrs,
     body := jsonb_build_object('action', 'cron'),
     timeout_milliseconds := 5000
   );
