@@ -571,6 +571,8 @@ interface Prepared {
   reviewsByDay: Map<string, DayReview>;
   limitWeekdays: Set<number>;
   dailyLimit: number;
+  /** dias com delivery liberado; null = regra desligada */
+  deliveryDays: Set<number> | null;
 }
 
 function prepare(input: SpendInput): Prepared {
@@ -604,8 +606,12 @@ function prepare(input: SpendInput): Prepared {
   const weekdays = Array.isArray(input.settings.limit_weekdays) ? input.settings.limit_weekdays : [];
   const limitWeekdays = new Set<number>(weekdays.map((w) => num(w)));
   const dailyLimit = round2(Math.max(num(input.settings.weekday_daily_limit), 0));
+  const deliveryList = Array.isArray(input.settings.delivery_allowed_weekdays)
+    ? input.settings.delivery_allowed_weekdays.map((w) => num(w)).filter((w) => w >= 0 && w <= 6)
+    : [];
+  const deliveryDays = deliveryList.length > 0 ? new Set<number>(deliveryList) : null;
 
-  return { all, accountsById, datesByDay, reviewsByDay, limitWeekdays, dailyLimit };
+  return { all, accountsById, datesByDay, reviewsByDay, limitWeekdays, dailyLimit, deliveryDays };
 }
 
 function dateCost(d: DateIdea): number {
@@ -647,6 +653,7 @@ function buildDay(date: string, txs: SpendTx[], prep: Prepared, today: string): 
 
   const limit = isLimitDay ? prep.dailyLimit : 0;
   const over = isLimitDay && personal > limit ? round2(personal - limit) : 0;
+  const deliveryBreak = prep.deliveryDays !== null && !prep.deliveryDays.has(weekday) ? round2(delivery) : 0;
 
   let status: DayStatus;
   if (date > today) status = "future";
@@ -670,6 +677,7 @@ function buildDay(date: string, txs: SpendTx[], prep: Prepared, today: string): 
     relationship: Math.max(relationshipTx, datesCost),
     silly: round2(silly),
     delivery: round2(delivery),
+    deliveryBreak,
     ride: round2(ride),
     transactions: [...txs].sort(byNewest),
     dates,
@@ -696,6 +704,35 @@ function computeStreak(prep: Prepared, personalByDay: Map<string, number>, from:
     if (prep.limitWeekdays.has(weekdayOf(cursor))) {
       const personal = round2(personalByDay.get(cursor) ?? 0);
       if (personal > prep.dailyLimit) break;
+      streak++;
+    }
+    cursor = addDays(cursor, -1);
+  }
+  return streak;
+}
+
+/** Pedido de delivery que conta (despesa, não ignorado). */
+function isCountedDelivery(tx: SpendTx): boolean {
+  return isCountedExpense(tx) && tx.group === "delivery";
+}
+
+/**
+ * Dias fora da regra do delivery seguidos sem pedido, de `from` pra trás.
+ * Dias liberados (fim de semana) são pulados. Para no primeiro lançamento
+ * registrado. Atravessa a virada do mês.
+ */
+function computeDeliveryStreak(
+  prep: Prepared,
+  breakDays: ReadonlySet<string>,
+  from: string,
+  earliest: string | null,
+): number {
+  if (prep.deliveryDays === null || earliest === null || from < earliest) return 0;
+  let streak = 0;
+  let cursor = from;
+  for (let i = 0; i < 400 && cursor >= earliest; i++) {
+    if (!prep.deliveryDays.has(weekdayOf(cursor))) {
+      if (breakDays.has(cursor)) break;
       streak++;
     }
     cursor = addDays(cursor, -1);
@@ -1063,6 +1100,32 @@ export function buildSummary(
     streak = computeStreak(prep, personalByDay, to < today ? to : today, earliest);
   }
 
+  // --- regra do delivery ---------------------------------------------------
+  const deliveryBreaks: SpendTx[] = [];
+  let deliveryBreakTotal = 0;
+  let deliveryAllowedCount = 0;
+  let deliveryAllowedTotal = 0;
+  let deliveryStreak = 0;
+  if (prep.deliveryDays !== null) {
+    for (const tx of monthTx) {
+      if (!isCountedDelivery(tx)) continue;
+      if (prep.deliveryDays.has(weekdayOf(tx.date))) {
+        deliveryAllowedCount++;
+        deliveryAllowedTotal += tx.amount;
+      } else {
+        deliveryBreaks.push(tx);
+        deliveryBreakTotal += tx.amount;
+      }
+    }
+    if (today !== "" && totalDays > 0 && from <= today) {
+      const breakDays = new Set<string>();
+      for (const tx of prep.all) {
+        if (isCountedDelivery(tx) && !prep.deliveryDays.has(weekdayOf(tx.date))) breakDays.add(tx.date);
+      }
+      deliveryStreak = computeDeliveryStreak(prep, breakDays, to < today ? to : today, earliest);
+    }
+  }
+
   // --- relacionamento ------------------------------------------------------
   let relSpent = 0;
   let relDates = 0;
@@ -1189,6 +1252,15 @@ export function buildSummary(
     delivery: groups.find((g) => g.group === "delivery") ?? null,
     ride: groups.find((g) => g.group === "ride") ?? null,
     silly: { total: round2(sillyTotal), count: sillyTx.length, transactions: sillyTx },
+    deliveryRule: {
+      active: prep.deliveryDays !== null,
+      allowedWeekdays: prep.deliveryDays === null ? [] : [...prep.deliveryDays].sort((a, b) => a - b),
+      breaks: deliveryBreaks,
+      breakTotal: round2(deliveryBreakTotal),
+      allowedCount: deliveryAllowedCount,
+      allowedTotal: round2(deliveryAllowedTotal),
+      cleanStreak: deliveryStreak,
+    },
 
     cumulative,
     previous,

@@ -16,11 +16,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { buildSummary, monthRange } from "@/lib/spend-control/engine";
+import { buildSummary, monthLabel, monthRange } from "@/lib/spend-control/engine";
 import { readAccounts, readRange, writeAccounts, writeRange } from "@/lib/spend-control/period";
 import type { AccountFilter, SectionProps, SpendControlApi, SpendRange, SpendTab } from "@/lib/spend-control/types";
 import { PeriodPicker } from "./period-picker";
 import { AccountFilterBar } from "./account-filter";
+import { FreshnessBar } from "./freshness-bar";
 import { GlassAmbient, GlassSkeleton, GlassTabs, type GlassTabItem } from "./glass";
 import { DaySheet } from "./day-sheet";
 import { SpendSettingsDialog } from "./settings-dialog";
@@ -71,6 +72,19 @@ function Section({ tab, bankSlot, ...props }: SectionProps & { tab: SpendTab; ba
     case "goals":
       return <GoalsSection {...props} />;
   }
+}
+
+function addMonthKey(month: string, delta: number): string {
+  const y = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function addDayKey(date: string, delta: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
 }
 
 const iconBtn =
@@ -153,7 +167,7 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
   const handleSync = async () => {
     try {
       await api.syncBank();
-      toast.success("Banco sincronizado");
+      toast.success("Busquei no banco. O que ele ainda não mandou chega nas próximas horas.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Não deu pra sincronizar agora");
     }
@@ -161,6 +175,15 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
 
 
   const pending = summary.daily.pending.length;
+
+  // Começo de mês: os bancos mandam com atraso e o mês novo parece vazio.
+  const thisMonth = monthRange(today.slice(0, 7));
+  const prevMonthKey = monthRange(addMonthKey(today.slice(0, 7), -1)).from.slice(0, 7);
+  const monthStillEmpty =
+    range.from === thisMonth.from &&
+    range.to === thisMonth.to &&
+    Number(today.slice(8, 10)) <= 7 &&
+    summary.transactions.filter((t) => t.counts && t.type === "expense").length === 0;
   const tabItems: GlassTabItem<SpendTab>[] = TABS.map((t) => (t.value === "daily" ? { ...t, badge: pending } : t));
 
   return (
@@ -212,6 +235,35 @@ export function SpendControlView({ api, bankSlot, headerExtra }: SpendControlVie
       <div className="mt-4">
         <AccountFilterBar accounts={api.input.accounts} hasManual={hasManual} value={accounts} onChange={setAccounts} />
       </div>
+
+      {!api.loading && <FreshnessBar api={api} onImport={() => setTab("cards")} />}
+
+      {!api.loading && monthStillEmpty && (
+        <div className="sc-glass-lite mt-3 rounded-2xl p-3 text-sm">
+          <p>
+            <span className="font-semibold capitalize">{monthLabel(today.slice(0, 7))}</span>{" "}
+            <span className="text-muted-foreground">
+              acabou de começar e os bancos ainda não mandaram os gastos desses dias (chegam com 1 a 2 dias de atraso).
+            </span>
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setRange(monthRange(prevMonthKey))}
+              className="inline-flex min-h-10 items-center rounded-full bg-[var(--sc-neon-soft)] px-3.5 text-xs font-semibold text-[var(--sc-neon-ink)]"
+            >
+              Ver {monthLabel(prevMonthKey).split(" ")[0]}
+            </button>
+            <button
+              type="button"
+              onClick={() => setRange({ from: addDayKey(today, -29), to: today })}
+              className="inline-flex min-h-10 items-center rounded-full border border-border/60 px-3.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+            >
+              Últimos 30 dias
+            </button>
+          </div>
+        </div>
+      )}
 
       <GlassTabs items={tabItems} value={tab} onChange={setTab} label="Seções do controle de gastos" className="mt-3" />
 

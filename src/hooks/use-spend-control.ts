@@ -115,6 +115,12 @@ function normalizeSettings(r: Row, coupleId: string): SpendSettings {
     ),
     leisure_monthly_budget: num(r.leisure_monthly_budget, DEFAULT_SPEND_SETTINGS.leisure_monthly_budget),
     daily_limit_excluded_categories: excluded,
+    // coluna nova (v27): sem ela, vale o padrão (sábado e domingo); null = regra desligada
+    delivery_allowed_weekdays: !("delivery_allowed_weekdays" in r)
+      ? DEFAULT_SPEND_SETTINGS.delivery_allowed_weekdays
+      : Array.isArray(r.delivery_allowed_weekdays)
+        ? r.delivery_allowed_weekdays.map((w) => Number(w)).filter((w) => Number.isInteger(w) && w >= 0 && w <= 6)
+        : null,
     updated_at: strOrNull(r.updated_at) ?? undefined,
   };
 }
@@ -686,6 +692,11 @@ export function useSpendControl(): SpendControlApi {
     depositsByGoal,
     itemsByGoal,
     hasBankConnection: bank.connections.length > 0,
+    lastBankSync:
+      bank.connections.reduce<string | null>(
+        (max, c) => (c.last_synced_at && (max === null || c.last_synced_at > max) ? c.last_synced_at : max),
+        null,
+      ),
     syncing: bank.syncing,
     updateSettings,
     upsertMonth,

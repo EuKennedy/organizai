@@ -865,6 +865,11 @@ function DayBody({ day, api }: { day: DaySummary; api: SpendControlApi }) {
             {day.silly > 0 && <GlassBadge tone="warn">{SPEND_GROUPS.silly.emoji} {formatBRL(day.silly)}</GlassBadge>}
           </div>
         )}
+        {day.deliveryBreak > 0 && (
+          <p className="rounded-xl bg-[color-mix(in_oklab,var(--sc-warn)_14%,transparent)] px-3 py-2 text-xs font-medium text-[var(--sc-warn)]">
+            {SPEND_GROUPS.delivery.emoji} Delivery fora dos dias combinados: {formatBRL(day.deliveryBreak)}.
+          </p>
+        )}
       </header>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">

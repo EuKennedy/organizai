@@ -2,17 +2,7 @@ import { CreditCard, Landmark, PenLine, Layers } from "lucide-react";
 import type { AccountFilter } from "@/lib/spend-control/types";
 import type { BankAccount } from "@/types";
 import { cn } from "@/lib/utils";
-
-function shortName(account: BankAccount): string {
-  const name = account.name
-    .replace(/INSTITUI[ÇC][ÃA]O DE PAGAMENTO S\.?A\.?/i, "")
-    .replace(/\(.*?\)/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  const nice = name.length > 0 ? name : account.name;
-  const titled = nice === nice.toUpperCase() ? nice.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : nice;
-  return titled.length > 20 ? `${titled.slice(0, 18)}…` : titled;
-}
+import { shortName } from "@/lib/spend-control/account-name";
 
 /**
  * Chips de contas: Todas · cada conta/cartão · Manuais. Seleção múltipla.

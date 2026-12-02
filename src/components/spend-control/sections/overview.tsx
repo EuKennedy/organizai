@@ -34,6 +34,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { DeliveryRuleCard } from "./delivery-rule";
 import { cn } from "@/lib/utils";
 import { btnPrimary, btnSecondarySm } from "@/lib/ui";
 import { dayOfMonth, formatBRL, formatBRLCompact, weekdayShort } from "@/lib/spend-control/engine";
@@ -1301,7 +1302,7 @@ export function OverviewSection({ summary, api, onOpenDay, onNavigate }: Section
     setSyncBusy(true);
     try {
       await api.syncBank();
-      toast.success("Banco sincronizado. Tudo atualizado por aqui.");
+      toast.success("Busquei no banco. O que ele ainda não mandou chega nas próximas horas.");
     } catch (err) {
       toast.error(errorMessage(err, "Não deu pra sincronizar agora. Tenta de novo daqui a pouco."));
     } finally {
@@ -1336,6 +1337,12 @@ export function OverviewSection({ summary, api, onOpenDay, onNavigate }: Section
       <Reveal index={2}>
         <AlertStrip summary={summary} onOpenDay={onOpenDay} onNavigate={onNavigate} />
       </Reveal>
+
+      {summary.deliveryRule.active && (
+        <Reveal index={2}>
+          <DeliveryRuleCard summary={summary} onOpenDay={onOpenDay} />
+        </Reveal>
+      )}
 
       <Reveal index={3}>
         <KpiTiles summary={summary} onNavigate={onNavigate} />

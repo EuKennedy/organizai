@@ -119,6 +119,7 @@ function SettingsForm({
   const settings = api.input.settings;
   const [limit, setLimit] = useState(() => moneyToInput(settings.weekday_daily_limit));
   const [weekdays, setWeekdays] = useState<number[]>(() => [...settings.limit_weekdays]);
+  const [deliveryDays, setDeliveryDays] = useState<number[]>(() => [...(settings.delivery_allowed_weekdays ?? [])]);
   const [relationship, setRelationship] = useState(() => moneyToInput(settings.relationship_monthly_budget));
   const [leisure, setLeisure] = useState(() => moneyToInput(settings.leisure_monthly_budget));
   const [excluded, setExcluded] = useState<string[]>(() => [...settings.daily_limit_excluded_categories]);
@@ -133,6 +134,8 @@ function SettingsForm({
 
   const toggleWeekday = (value: number) =>
     setWeekdays((cur) => (cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]));
+  const toggleDeliveryDay = (value: number) =>
+    setDeliveryDays((cur) => (cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]));
   const toggleCategory = (value: string) =>
     setExcluded((cur) => (cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]));
 
@@ -167,6 +170,7 @@ function SettingsForm({
         relationship_monthly_budget: relationshipValue,
         leisure_monthly_budget: leisureValue,
         daily_limit_excluded_categories: excluded,
+        delivery_allowed_weekdays: deliveryDays.length > 0 ? [...deliveryDays].sort((a, b) => a - b) : null,
       });
       if (savedChanged) await api.upsertMonth(month, { saved_override: savedValue });
       toast.success("Limites salvos");
@@ -211,6 +215,35 @@ function SettingsForm({
             <p className="mt-1.5 text-xs text-muted-foreground">Sem nenhum dia marcado, o limite diário fica desligado.</p>
           ) : null}
         </div>
+      </Block>
+
+      <Block
+        title="Delivery"
+        description="Dias em que pedir delivery está liberado. Pedido fora deles aparece como furo da regra, com quanto saiu."
+      >
+        <div className="grid grid-cols-7 gap-1" role="group" aria-label="Dias com delivery liberado">
+          {WEEKDAYS.map((d) => {
+            const active = deliveryDays.includes(d.value);
+            return (
+              <button
+                key={d.value}
+                type="button"
+                aria-pressed={active}
+                aria-label={`Delivery liberado: ${d.long}`}
+                onClick={() => toggleDeliveryDay(d.value)}
+                className={cn(
+                  "min-h-11 rounded-xl border border-transparent text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                  active ? chipActive : chipIdle,
+                )}
+              >
+                {d.short}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          {deliveryDays.length === 0 ? "Sem nenhum dia marcado, a regra fica desligada." : "Padrão: só sábado e domingo."}
+        </p>
       </Block>
 
       <Block title="Tetos do mês" description="Valem pra todos os meses, a não ser que um mês tenha um teto próprio.">

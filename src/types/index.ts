@@ -133,6 +133,8 @@ export interface Transaction {
   silly?: boolean | null;
   /** Observação / justificativa do lançamento */
   note?: string | null;
+  /** Data e hora exatas da compra, quando o banco manda (v22) */
+  occurred_at?: string | null;
 }
 
 export interface BankConnection {

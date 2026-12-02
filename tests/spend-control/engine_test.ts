@@ -1090,3 +1090,62 @@ Deno.test("entradas só da conta; estorno no cartão abate despesa; dinheiro na 
   assertEquals(s.cash.total, 2240.02);
   assertEquals(s.cash.accounts.length, 1);
 });
+
+// ---------------------------------------------------------------------------
+// Regra do delivery (só nos dias liberados — padrão sábado e domingo)
+// Novembro/2026: 21 = sáb, 22 = dom, 24 = ter, 25 = qua, 26 = qui, 27 = sex.
+// ---------------------------------------------------------------------------
+Deno.test("delivery rule: pedido em dia de semana é furo; sáb/dom é liberado", () => {
+  const s = buildMonthSummary(
+    input({
+      settings: { ...SETTINGS, delivery_allowed_weekdays: [0, 6] },
+      transactions: [
+        tx({ description: "99 FOOD LTDA.", amount: 30, date: "2026-11-24" }),
+        tx({ description: "IFD*Burger", amount: 45, date: "2026-11-25" }),
+        tx({ description: "99 FOOD LTDA.", amount: 28, date: "2026-11-21" }),
+        tx({ description: "iFood", amount: 40, date: "2026-11-22" }),
+        tx({ description: "Padaria", amount: 12, date: "2026-11-26" }),
+      ],
+    }),
+    "2026-11",
+  );
+  const r = s.deliveryRule;
+  assert(r.active);
+  assertEquals(r.allowedWeekdays, [0, 6]);
+  assertEquals(r.breaks.length, 2);
+  assertEquals(r.breakTotal, 75);
+  assertEquals(r.allowedCount, 2);
+  assertEquals(r.allowedTotal, 68);
+  assertEquals(day(s, "2026-11-25").deliveryBreak, 45);
+  assertEquals(day(s, "2026-11-21").deliveryBreak, 0);
+  // furo mais recente: 25/11 (qua). Hoje 27 (sex): 26 e 27 limpos = 2.
+  assertEquals(r.cleanStreak, 2);
+});
+
+Deno.test("delivery rule: desligada quando não há dias configurados", () => {
+  const s = buildMonthSummary(
+    input({
+      settings: { ...SETTINGS, delivery_allowed_weekdays: null },
+      transactions: [tx({ description: "99 FOOD", amount: 30, date: "2026-11-24" })],
+    }),
+    "2026-11",
+  );
+  assertEquals(s.deliveryRule.active, false);
+  assertEquals(s.deliveryRule.breaks.length, 0);
+  assertEquals(day(s, "2026-11-24").deliveryBreak, 0);
+});
+
+Deno.test("delivery rule: lançamento ignorado ou estorno não é furo", () => {
+  const s = buildMonthSummary(
+    input({
+      settings: { ...SETTINGS, delivery_allowed_weekdays: [0, 6] },
+      transactions: [
+        tx({ description: "99 FOOD", amount: 30, date: "2026-11-24", ignored: true }),
+        tx({ description: "99 FOOD estorno", amount: 30, date: "2026-11-24", type: "income" }),
+      ],
+    }),
+    "2026-11",
+  );
+  assertEquals(s.deliveryRule.breaks.length, 0);
+  assertEquals(s.deliveryRule.breakTotal, 0);
+});

@@ -785,6 +785,7 @@ export function createDemoApi(
     depositsByGoal: groupDeposits(input.goalDeposits),
     itemsByGoal: itemsWithProgress(baseItems, input.goalDeposits),
     hasBankConnection: true,
+    lastBankSync: `${input.today}T09:30:00Z`,
     syncing: false,
 
     async updateSettings(patch) {

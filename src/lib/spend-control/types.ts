@@ -31,12 +31,18 @@ export interface SpendSettings {
   relationship_monthly_budget: number;
   leisure_monthly_budget: number;
   daily_limit_excluded_categories: string[];
+  /**
+   * Dias em que delivery está liberado (0=domingo … 6=sábado). Pedido fora
+   * desses dias é "furo" da regra. null/vazio = regra desligada.
+   */
+  delivery_allowed_weekdays?: number[] | null;
   updated_at?: string;
 }
 
 export const DEFAULT_SPEND_SETTINGS: Omit<SpendSettings, "couple_id"> = {
   weekday_daily_limit: 10,
   limit_weekdays: [1, 2, 3, 4, 5],
+  delivery_allowed_weekdays: [0, 6],
   relationship_monthly_budget: 1500,
   leisure_monthly_budget: 0,
   daily_limit_excluded_categories: [
@@ -188,6 +194,8 @@ export interface DaySummary {
   relationship: number;
   silly: number;
   delivery: number;
+  /** delivery pedido num dia em que a regra não libera (0 se a regra está desligada) */
+  deliveryBreak: number;
   ride: number;
   transactions: SpendTx[];
   dates: DateIdea[];
@@ -266,6 +274,22 @@ export interface AccountFilter {
   includeManual: boolean;
 }
 
+/** Regra "delivery só nos dias liberados" (padrão: sábado e domingo). */
+export interface DeliveryRuleSummary {
+  /** há dias liberados configurados */
+  active: boolean;
+  /** 0=domingo … 6=sábado */
+  allowedWeekdays: number[];
+  /** pedidos fora dos dias liberados no período, mais recentes primeiro */
+  breaks: SpendTx[];
+  breakTotal: number;
+  /** pedidos nos dias liberados */
+  allowedCount: number;
+  allowedTotal: number;
+  /** dias fora da regra seguidos sem delivery, de hoje (ou do fim do período) pra trás */
+  cleanStreak: number;
+}
+
 export interface MonthSummary {
   /**
    * yyyy-mm do início do período. Escritas por mês (orçamento, lazer, metas)
@@ -331,6 +355,7 @@ export interface MonthSummary {
   delivery: GroupSlice | null;
   ride: GroupSlice | null;
   silly: { total: number; count: number; transactions: SpendTx[] };
+  deliveryRule: DeliveryRuleSummary;
 
   /**
    * série diária acumulada pra gráfico de área. `day` = posição no período
@@ -377,6 +402,8 @@ export interface SpendControlApi {
   itemsByGoal: Record<string, GoalItem[]>;
   /** existe pelo menos um banco conectado via Open Finance */
   hasBankConnection: boolean;
+  /** última vez que o painel buscou no banco (ISO), null se nunca */
+  lastBankSync: string | null;
   /** uma sync está rodando */
   syncing: boolean;
 
